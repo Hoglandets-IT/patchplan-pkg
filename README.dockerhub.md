@@ -70,3 +70,8 @@ These rules are the same for Synology and other reverse proxies. Set `PATCHPLAN_
 The proxy must set `X-Forwarded-Proto` to `https` and put the actual agent IP at the end of `X-Forwarded-For`. If a download is denied, check the container log for `Patchplan agent download denied`. The `proxyPeer` field identifies the direct peer and `clientIp` identifies the forwarded agent address when available.
 
 
+
+## License
+
+Copyright (C) 2026 dosenthegit and Patchplan contributors. Patchplan source is licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](https://github.com/dosenthegit/patchplan/blob/main/LICENSE). This license applies to Patchplan itself; third-party components bundled in the container, including Trivy, retain their own licenses and notices. Trivy is under Apache License 2.0; see `licenses/trivy/` in the Patchplan repository.
+
