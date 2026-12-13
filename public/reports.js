@@ -1,4 +1,4 @@
-import {refreshed} from './workspace.js?v=2.0.142';
+import {refreshed} from './workspace.js?v=2.0.143';
 import { timeZone } from '/workspace-timezone.js';
 import { isDemoMode } from './model.js';
 
@@ -60,7 +60,7 @@ async function refresh() {
     refreshed();
   $('#new-report').hidden=!(demo || data.canManage);
   if (demo) { renderDemoReports(); return; }
-  const summary=data.smtp.configured ? 'Reports are sent from '+data.smtp.from+' ('+data.smtp.mode.toUpperCase()+').' :
+  const summary=data.smtp.configured ? 'Reports are sent from '+data.smtp.name+' <'+data.smtp.from+'> ('+data.smtp.mode.toUpperCase()+').' :
     (data.smtp.error || 'Configure SMTP in the server environment to enable email delivery.')+' PDF downloads are available.';
   const rows=data.definitions.map(report=>'<tr><td><b>'+e(report.name)+'</b><small>'+e(types[report.kind] ?? types.patch)+' · '+e(scopeLabel(report.scope))+'</small></td>'+
     '<td>'+e(report.recipients.join(', ') || '—')+'</td><td>'+e(cadence[report.cadence])+'</td><td>'+time(report.next_due)+'</td>'+

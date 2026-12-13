@@ -1,6 +1,6 @@
 # Patchplan
 
-Version 2.0.142
+Version 2.0.143
 
 Operations shows Limited inventory when WinGet reports limited application coverage but delivers all counted rows and a current update check. This alone does not require action.
 
@@ -181,9 +181,14 @@ PATCHPLAN_SMTP_HOST=smtp.example.com
 PATCHPLAN_SMTP_PORT=587
 PATCHPLAN_SMTP_MODE=starttls
 PATCHPLAN_SMTP_FROM=patchplan@example.com
+PATCHPLAN_SMTP_FROM_NAME=Patchplan
 PATCHPLAN_SMTP_USER=patchplan@example.com
 PATCHPLAN_SMTP_PASSWORD_FILE=/run/secrets/patchplan-smtp-password
 ```
+
+The display name defaults to Patchplan. You can also use `PATCHPLAN_SMTP_FROM="IT Operations <patchplan@example.com>"`. A non-empty `PATCHPLAN_SMTP_FROM_NAME` overrides the inline name. Reports, alerts and test messages use the same sender.
+
+After changing the environment, recreate the service with `docker compose up -d --force-recreate workspace`. Open **Settings → Notifications** as an administrator to inspect SMTP configuration or send one test message. The test recipient is independent of saved alert recipients. SMTP acceptance does not guarantee inbox delivery. The password file takes precedence over the password variable. Leave the file setting empty if using a password directly.
 
 Mount the password file read-only or set `PATCHPLAN_SMTP_PASSWORD` in private deployment configuration. For an unauthenticated relay, leave both credential fields empty. Use `starttls` or `tls` for encrypted delivery. Enterprise mode requires encryption. Check **Delivery history** for acceptance, partial rejection, failure or an unconfirmed outcome.
 
@@ -209,7 +214,7 @@ Copyright (C) 2026 dosenthegit and Patchplan contributors. Patchplan code and do
 
 [Security](deployment/SECURITY.md) · [Docker Hub](https://hub.docker.com/r/d0sn/patchplan) · [GitHub](https://github.com/dosenthegit/patchplan)
 
-## Workspace navigation in 2.0.142
+## Workspace navigation in 2.0.143
 
 - **Overview** opens filtered views for updates, incomplete reports, overdue patches, agent contact and recent failures. Critical counts are reported Linux package findings. The same CVE can occur on several hosts or packages. Missing evidence is not proof of compliance.
 - **Host inventory** opens a compact host card. **Overview** links to host-filtered patches, installed packages, schedules, agent details, Operations and Linux vulnerabilities. Use **Properties** for edits and **Operations → Rollout status → Manual rollout records** to record separate verification evidence. Use Bulk edit for team, system, group, site and environment.

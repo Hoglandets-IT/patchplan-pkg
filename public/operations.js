@@ -1,9 +1,9 @@
-import {refreshed} from './workspace.js?v=2.0.142';
-import {isDemoMode,jobStatus} from './model.js?v=2.0.142';
+import {refreshed} from './workspace.js?v=2.0.143';
+import {isDemoMode,jobStatus} from './model.js?v=2.0.143';
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 import {timeZone} from '/workspace-timezone.js';
-import {operationsTabs} from './workspace.js?v=2.0.142';
+import {operationsTabs} from './workspace.js?v=2.0.143';
 const params=new URLSearchParams(location.search);
 const settings=location.pathname==='/settings';
 const tab=params.get('tab')||(settings?'general':'health');
@@ -117,7 +117,29 @@ function policy(){
   form.append(save);
   form.insertAdjacentHTML('afterbegin','<section data-section="agents"><h2>Agent settings</h2>'+field('Inventory interval (hours)','interval',s.interval,'number','min="1" max="12" required')+
     '<p>Failed or partial update scans retry after one hour. Automatic agent updates · '+(data.autoUpdate?'Enabled':'Disabled')+' (PATCHPLAN_AGENT_AUTO_UPDATE in Compose)</p><a class="button" href="/?threshold=1#agents">Change contact threshold</a></section>');
-  form.querySelector('[data-section=notifications]').insertAdjacentHTML('afterbegin','<p>SMTP · '+(data.smtp?'Configured':'Unavailable')+' · Configure PATCHPLAN_SMTP_* in Compose.</p>');
+  const smtp=data.smtpInfo;
+  const section=form.querySelector('[data-section=notifications]');
+  section.insertAdjacentHTML('afterbegin','<div id="smtp-test"><h2>SMTP delivery</h2>'+
+    (smtp.configured?'<p>'+esc(smtp.name+' <'+smtp.from+'>')+' · Port '+esc(smtp.port)+' · '+esc(smtp.mode.toUpperCase())+'</p>'+
+      '<div class="actions"><label class="field">Test recipient<input type="email" form="smtp-standalone" id="smtp-to" maxlength="254" placeholder="you@example.com" required></label>'+
+      '<button class="button" type="button" id="smtp-send">Send test email</button></div>'+
+      '<p id="smtp-result" role="status">Sends one message without saving or changing alert recipients.</p>':
+      '<p role="status">SMTP unavailable · '+esc(smtp.error)+'</p><p>Update the container environment and recreate the workspace service.</p>')+'</div>');
+  if(smtp.configured){
+    const button=$('smtp-send'),recipient=$('smtp-to'),status=$('smtp-result');
+    $('smtp-standalone').onsubmit=event=>{event.preventDefault();button.click();};
+    button.onclick=async()=>{
+      if(!recipient.reportValidity())return;
+      button.disabled=recipient.disabled=true;
+      status.textContent='Submitting test email…';
+      try{
+        const response=await fetch('/api/reports/test-email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:recipient.value})});
+        const result=await response.json();
+        status.textContent=result.message||'SMTP result unavailable.';
+      }catch{status.textContent='Connection interrupted. Check delivery before retrying.';}
+      finally{button.disabled=recipient.disabled=false;}
+    };
+  }
   form.querySelector('[data-section=patch]').insertAdjacentHTML('beforeend','<div id="exceptions"></div>');
   exceptions().catch(error);
   for(const key of ['teams','windows'])s[key].forEach(r=>addRule(key,r));
@@ -219,8 +241,8 @@ async function exceptions(){
 }
 let selected=tab,dirty=false;
 $('policy').addEventListener('invalid',e=>{const key=e.target.closest('section[data-section]')?.dataset.section;if(key)$('policy').choose(key);},true);
-$('policy').addEventListener('input',e=>{if(!e.target.closest('#exceptions'))dirty=true;});
-$('policy').addEventListener('click',e=>{if(e.target.type==='button'&&e.target.id!=='backup'&&!e.target.closest('#exceptions'))dirty=true;});
+$('policy').addEventListener('input',e=>{if(!e.target.closest('#exceptions,#smtp-test'))dirty=true;});
+$('policy').addEventListener('click',e=>{if(e.target.type==='button'&&e.target.id!=='backup'&&!e.target.closest('#exceptions,#smtp-test'))dirty=true;});
 window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue=true;}});
 function setupSettings(){
   $('health').hidden=true;

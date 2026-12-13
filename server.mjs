@@ -324,7 +324,7 @@ const server = createServer({ headersTimeout:15_000, requestTimeout:45_000, maxH
         if(params.has('history'))return respond(res,{history:ops.history(params.get('host')||'',(params.get('q')||'').slice(0,160))});
         const s=ops.settings();
         return respond(res,{timeZone,version,mode:access.mode,autoUpdate:process.env.PATCHPLAN_AGENT_AUTO_UPDATE==='true',
-          smtp:admin?reporting.configured:undefined,health:ops.health(),restart:schedule.rebootRequiredHosts(),
+          smtp:admin?reporting.configured:undefined,smtpInfo:admin?reporting.smtpInfo:undefined,health:ops.health(),restart:schedule.rebootRequiredHosts(),
           policy:admin?s:{days:s.days,securityDays:s.securityDays},status:admin?tasks.status():null});
       }
       const result = isReport ? await reporting.api(url.pathname,req.method,payload,url.searchParams) :

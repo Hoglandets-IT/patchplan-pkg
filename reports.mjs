@@ -15,21 +15,50 @@ const requireValue = (ok,message,status) => { if (!ok) throw new InputError(mess
 
 function smtpConfig(env,requireTls) {
   const host=env.PATCHPLAN_SMTP_HOST?.trim();
-  const from=env.PATCHPLAN_SMTP_FROM?.trim() || '';
-  const mode=env.PATCHPLAN_SMTP_MODE || 'starttls';
+  if(!host)return {error:'Set PATCHPLAN_SMTP_HOST in the container environment.'};
+  requireValue(!/[\s\/]/.test(host),'PATCHPLAN_SMTP_HOST must be a hostname or IP address without a URL scheme.');
+  const raw=env.PATCHPLAN_SMTP_FROM||'';
+  const explicit=env.PATCHPLAN_SMTP_FROM_NAME||'';
+  requireValue(!/[\x00-\x1f\x7f]/.test(raw+explicit),'SMTP sender fields cannot contain control characters.');
+  const combined=/^([^<>]*)<([^<>]+)>$/.exec(raw.trim());
+  const from=(combined?.[2]??raw).trim();
+  const inline=(combined?.[1]||'').trim().replace(/^"(.*)"$/,'$1');
+  const name=explicit.trim()||inline||'Patchplan';
+  requireValue(email(from),'Set PATCHPLAN_SMTP_FROM to one address, for example Patchplan <alerts@example.com>.');
+  requireValue(!/[<>]/.test(name)&&name.length<=128,'Use a sender name of at most 128 characters without angle brackets.');
+  const mode=(env.PATCHPLAN_SMTP_MODE||'starttls').trim().toLowerCase();
+  requireValue(['starttls','tls','plain'].includes(mode),'PATCHPLAN_SMTP_MODE must be starttls, tls or plain.');
+  requireValue(!requireTls||mode!=='plain','Enterprise mode requires starttls or tls.');
   const port=Number(env.PATCHPLAN_SMTP_PORT || (mode==='tls'?465:mode==='plain'?25:587));
-  const user=env.PATCHPLAN_SMTP_USER || '';
-  const pass=env.PATCHPLAN_SMTP_PASSWORD_FILE ? readFileSync(env.PATCHPLAN_SMTP_PASSWORD_FILE,'utf8').replace(/\r?\n$/,'') : env.PATCHPLAN_SMTP_PASSWORD || '';
-  if (!host) return {from,mode,transporter:null};
-  if (requireTls && mode==='plain') {
-    throw new Error('Enterprise reporting requires TLS.');
+  requireValue(Number.isInteger(port)&&port>0&&port<=65535,'PATCHPLAN_SMTP_PORT must be between 1 and 65535.');
+  const user=env.PATCHPLAN_SMTP_USER||'';
+  const file=env.PATCHPLAN_SMTP_PASSWORD_FILE;
+  let pass=env.PATCHPLAN_SMTP_PASSWORD||'';
+  if(file){
+    try{pass=readFileSync(file,'utf8').replace(/\r?\n$/,'');}
+    catch{throw new InputError('Cannot read PATCHPLAN_SMTP_PASSWORD_FILE. Check the container mount and file permissions. The file takes priority over PATCHPLAN_SMTP_PASSWORD.');}
+    requireValue(pass,'PATCHPLAN_SMTP_PASSWORD_FILE is empty.');
   }
-  requireValue(email(from) && ['starttls','tls','plain'].includes(mode) && Number.isInteger(port) && port > 0 && port <= 65535 &&
-    Boolean(user)===Boolean(pass) && !(mode==='plain' && user),
-    'Invalid SMTP configuration. Check sender, port, transport mode and credentials.');
+  requireValue(!user||pass,'Set PATCHPLAN_SMTP_PASSWORD or mount PATCHPLAN_SMTP_PASSWORD_FILE for the configured user.');
+  requireValue(!pass||user,'Set PATCHPLAN_SMTP_USER when using an SMTP password.');
+  requireValue(mode!=='plain'||!user,'Authenticated SMTP requires starttls or tls.');
   const transporter=nodemailer.createTransport({host,port,secure:mode==='tls',requireTLS:mode==='starttls',ignoreTLS:mode==='plain',
     auth:user?{user,pass}:undefined,connectionTimeout:15_000,greetingTimeout:15_000,socketTimeout:40_000,disableFileAccess:true,disableUrlAccess:true});
-  return {from,mode,transporter};
+  return {from,name,mode,port,transporter,sender:{name,address:from}};
+}
+
+function testFailure(error){
+  const messages=new Map([
+    ['EAUTH','Authentication failed. Check the SMTP username and password.'],
+    ['EDNS','Cannot resolve the SMTP hostname. Check the host and DNS.'],
+    ['ETLS','TLS negotiation failed. Check the encryption mode and certificate.'],
+    ['ESOCKET','Socket connection failed. Check the port, TLS mode and certificate.'],
+    ['ECONNECTION','Cannot connect to the SMTP server. Check the host and port.'],
+    ['ETIMEDOUT','SMTP timed out. Check connectivity and delivery before retrying.'],
+    ['EENVELOPE','The SMTP server rejected the sender or recipient.']
+  ]);
+  const suffix=Number.isInteger(error.responseCode)?' (SMTP '+error.responseCode+')':'';
+  return new InputError((messages.get(error.code)||'SMTP submission failed. Check the server and relay permissions.')+suffix,502);
 }
 
 export function reports(db, readInventory, env = process.env, clock = Date.now, {requireTls = false} = {}) {
@@ -40,10 +69,12 @@ export function reports(db, readInventory, env = process.env, clock = Date.now, 
   const query = sql=>db.prepare(sql);
   let smtp;
   try { smtp = smtpConfig(env,requireTls); }
-  catch {
-    console.error('Reporting: Invalid SMTP configuration. Check the sender, transport settings and credentials.');
-    smtp={from:'',mode:'',transporter:null,error:'Invalid SMTP configuration. Check the container settings.'};
+  catch(error) {
+    smtp={error:error instanceof InputError?error.message:'Could not initialize SMTP.'};
+    console.error('Reporting: '+smtp.error);
   }
+  const smtpInfo={configured:Boolean(smtp.transporter),from:smtp.from||'',name:smtp.name||'',mode:smtp.mode||'',port:smtp.port,error:smtp.error};
+  let testing=false,nextTest=0;
   const updateDelivery=query('UPDATE report_delivery SET status=?,detail=?,finished=? WHERE id=?');
   query(`UPDATE report_delivery SET status='unknown',detail='Interrupted before a final SMTP result was saved.',finished=? WHERE status='sending'`).run(clock());
   let pending = null, stopping = false;
@@ -179,7 +210,7 @@ export function reports(db, readInventory, env = process.env, clock = Date.now, 
   async function deliver(id,report) {
     try {
       const attachment = await pdf(report);
-      const result = await smtp.transporter.sendMail({from:smtp.from,to:report.recipients,subject:report.name,
+      const result = await smtp.transporter.sendMail({from:smtp.sender,to:report.recipients,subject:report.name,
         text:'The requested Patchplan report is attached.',attachments:[{filename:'patchplan-report.pdf',content:attachment,contentType:'application/pdf'}]});
       const rejected=result.rejected.length;
       updateDelivery.run(rejected?'partial':'sent',rejected?`${result.accepted.length} accepted, ${rejected} rejected by the SMTP server.`:
@@ -222,11 +253,26 @@ export function reports(db, readInventory, env = process.env, clock = Date.now, 
 
   async function api(path,method,body,params) {
     const now=clock();
+    if(path==='/api/reports/test-email' && method==='POST'){
+      requireValue(smtp.transporter,smtp.error||'SMTP is unavailable.');
+      const to=typeof body.to==='string'?body.to.trim():'';
+      requireValue(email(to),'Enter one valid recipient address.');
+      requireValue(!testing&&now>=nextTest,'Wait at least 10 seconds between SMTP tests.',429);
+      testing=true;
+      nextTest=now+10000;
+      try{
+        const result=await smtp.transporter.sendMail({from:smtp.sender,to:{address:to},subject:'Patchplan SMTP test',
+          text:'This test email was requested from Patchplan Settings to verify SMTP delivery.'});
+        requireValue(result.accepted?.length===1&&!result.rejected?.length,'SMTP did not accept the recipient.',502);
+        return {message:'Test email accepted by the SMTP server. Check the recipient inbox and spam folder.'};
+      }catch(error){throw error instanceof InputError?error:testFailure(error);}
+      finally{testing=false;}
+    }
     if (path==='/api/reports' && method==='GET') {
       const definitions=query('SELECT * FROM report_definition ORDER BY name COLLATE NOCASE,id').all().map(decode);
       const deliveries=query('SELECT * FROM report_delivery ORDER BY started DESC,rowid DESC LIMIT 50').all()
         .map(row=>({...row,recipients:JSON.parse(row.recipients)}));
-      return {smtp:{configured:Boolean(smtp.transporter),from:smtp.from,mode:smtp.mode,error:smtp.error},options:options(),definitions,deliveries};
+      return {smtp:smtpInfo,options:options(),definitions,deliveries};
     }
     if (path==='/api/reports/pdf' && method==='GET') return pdf(definition(params.get('id')));
     if (path==='/api/reports' && method==='POST') {
@@ -277,9 +323,9 @@ export function reports(db, readInventory, env = process.env, clock = Date.now, 
     return query('SELECT DISTINCT json_extract(h.value,?) AS value FROM rollout_workspace w,json_each(w.payload,\'$.hosts\') h WHERE w.id=1')
       .all('$.'+key).map(row=>row.value).filter(value=>typeof value==='string' && value);
   }
-  return {configured:Boolean(smtp.transporter),api,tick,options,preview,async notify(to,text){
+  return {smtpInfo,configured:Boolean(smtp.transporter),api,tick,options,preview,async notify(to,text){
     if(!smtp.transporter)throw Error('SMTP unavailable');
-    const sent=await smtp.transporter.sendMail({from:smtp.from,to,subject:'Patchplan operations',text});
+    const sent=await smtp.transporter.sendMail({from:smtp.sender,to,subject:'Patchplan operations',text});
     if(!sent.accepted?.length||sent.rejected?.length)throw Error('Alert delivery incomplete');
   },stop:()=>{stopping=true;return pending;}};
 }
