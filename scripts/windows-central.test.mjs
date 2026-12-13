@@ -49,3 +49,12 @@ test('legacy user and portable entries are discarded at ingestion',()=>{
   assert.equal(decodeWindowsEvidence({platform:'windows',build:'1',product:'Pro',apps:[],localApps:[]}).localApps,undefined);
   db.close();
 });
+
+test('long registry display names do not reject all Windows applications',()=>{
+  const name='A'.repeat(220);
+  const input={platform:'windows',build:'123.1',product:'Pro',apps:[['Publisher',name,'1'],['','Editor','2']]};
+  const result=windowsInventory(decodeWindowsEvidence(input));
+  assert.equal(result.applications.length,2);
+  assert.equal(result.applications[0].name,name);
+  assert.throws(()=>decodeWindowsEvidence({...input,apps:[['','A'.repeat(513),'']]}));
+});

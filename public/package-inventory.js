@@ -1,3 +1,4 @@
+import {refreshed} from './workspace.js?v=2.0.141';
 import {isDemoMode} from './model.js';
 import {timeZone} from '/workspace-timezone.js';
 
@@ -5,13 +6,19 @@ const $=id=>document.getElementById(id);
 const query=new URLSearchParams(location.search);
 if (['user','portable'].includes(query.get('scope'))) query.delete('scope');
 const filters=$('inventory-filters'), status=$('inventory-status'), list=$('inventory-list');
+import {saved} from './saved.js';
+saved(filters,'inventory',()=>Object.fromEntries(query),values=>{
+  const params=new URLSearchParams(values);
+  params.delete('page');
+  location.assign(location.pathname+'?'+params);
+});
 const endpoint=isDemoMode()?'/api/demo/package-inventory':'/api/schedule/package-inventory';
 const format=new Intl.DateTimeFormat('en-GB',{timeZone,dateStyle:'short',timeStyle:'short'});
 const states={offered:'Update offered',different:'Repository version differs',current:'Matches repository',unknown:'No comparison'};
 const scopes={linux:'Linux packages',machine:'Windows machine-wide','windows-update':'Windows Update'};
-const labels={os:'Operating system',distribution:'Distribution',site:'Site',env:'Environment',group:'Host group',host:'Host',scope:'Scope',state:'Version status'};
+const labels={os:'Operating system',distribution:'Distribution',site:'Site',env:'Environment',group:'Host group',team:'Team',system:'System',host:'Host',scope:'Scope',state:'Version status'};
 const selects={};
-let sequence=0, timer;
+let sequence=0, lookupSequence=0, timer;
 function element(type,text) {
   const node=document.createElement(type);
   if(text!=null) node.textContent=text;
@@ -67,23 +74,28 @@ function options(hosts) {
 function button(label,click) {
   const b=element('button',label);b.type='button';b.className='button';b.onclick=click;return b;
 }
+function coverageNote(data) {
+  return data.incomplete?' Inventory missing, incomplete or stale on '+data.incomplete+' host(s). Results may omit installations.':'';
+}
 function showHosts(pkg) {
   const dialog=$('patch-dialog'), results=$('package-hosts-results');
   $('package-hosts-title').textContent=pkg.name+' · Hosts';
   const params=new URLSearchParams({identity:pkg.identity,scope:pkg.scope});
   async function loadHosts(page) {
+    const request=++lookupSequence;
     results.textContent='Loading hosts…';
     params.set('page',page);
     try {
       const response=await fetch(endpoint+'?'+params);
       const data=await response.json();
+      if (request!==lookupSequence) return;
       if (!response.ok) throw Error(data.message||'Could not load hosts.');
       const table=element('table'), head=table.createTHead().insertRow();
       for (const title of ['Host','Installed','Candidate / latest','Last inventory']) head.append(element('th',title));
       const body=table.createTBody();
       for (const pkg of data.rows) {
         const row=body.insertRow(), link=element('a',pkg.hostname);
-        link.href='?'+new URLSearchParams({host:pkg.host});
+        link.href='/?host='+encodeURIComponent(pkg.host)+'#hosts';
         row.insertCell().append(link);
         for (const value of [pkg.installed,pkg.latest,pkg.received?format.format(pkg.received):'']) {
           row.insertCell().textContent=value||'—';
@@ -93,10 +105,11 @@ function showHosts(pkg) {
       wrap.className='table-wrap';
       wrap.append(table);
       results.replaceChildren(data.rows.length?wrap:element('p','No matching hosts.'));
+      if (data.incomplete) results.prepend(element('p',coverageNote(data)));
       if (page) results.append(button('Previous',()=>loadHosts(page-1)));
       if (data.more) results.append(button('Next',()=>loadHosts(page+1)));
     } catch (error) {
-      results.textContent=error.message;
+      if (request===lookupSequence) results.textContent=error.message;
     }
   }
   dialog.showModal();
@@ -110,6 +123,7 @@ async function load() {
     if(id!==sequence)return;
     if(!response.ok)throw Error(data.message||'Could not load package inventory.');
     options(data.hosts);
+    refreshed();
     const table=element('table'), head=table.createTHead().insertRow();
     for(const title of ['Package','Scope','Host','Installed','Candidate / latest','Version status','Last inventory',''])head.append(element('th',title));
     const body=table.createTBody();
@@ -119,7 +133,7 @@ async function load() {
       if(pkg.publisher)name.append(element('small',pkg.publisher));
       row.insertCell().textContent=scopes[pkg.scope];
       const link=element('a',pkg.hostname);
-      link.href='?'+new URLSearchParams({host:pkg.host});row.insertCell().append(link);
+      link.href='/?host='+encodeURIComponent(pkg.host)+'#hosts';row.insertCell().append(link);
       for(const value of [pkg.installed,pkg.latest,(states[pkg.state]||states.unknown)+(pkg.security?' · Security':''),pkg.received?format.format(pkg.received):''])row.insertCell().textContent=value||'—';
       const action=row.insertCell();
       if(pkg.identity) action.append(button('Show hosts',()=>showHosts(pkg)));
@@ -129,7 +143,7 @@ async function load() {
     if(data.page)controls.append(button('Previous',()=>{set('page',String(data.page-1));navigate();}));
     if(data.more)controls.append(button('Next',()=>{set('page',String(data.page+1));navigate();}));
     list.replaceChildren(wrap,controls);
-    status.textContent=(query.has('identity')?'Matching installations · ':'')+(data.rows.length?'Showing '+(data.page*50+1)+'–'+(data.page*50+data.rows.length):'No matching inventory rows.');
+    status.textContent=(query.has('identity')?'Matching installations · ':'')+(data.rows.length?'Showing '+(data.page*50+1)+'–'+(data.page*50+data.rows.length):'No matching inventory rows.')+coverageNote(data);
   } catch(error) {if(id===sequence){list.replaceChildren();status.textContent=error.message;}}
 }
 document.addEventListener('inventory-received',load);

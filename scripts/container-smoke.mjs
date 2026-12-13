@@ -50,7 +50,9 @@ assert.equal((await json('/api/demo/reports')).hostCount,24);
 assert.ok((await json('/api/demo/patches')).rows.some(row=>row.channel==='windows-update'));
 const vulnerabilities = await fetchLocal('/vulnerabilities');
 assert.equal(vulnerabilities.status,200);
-assert.match(await vulnerabilities.text(),/Review Linux vulnerability scans from Trivy/);
+const scanPage=await vulnerabilities.text();
+assert.match(scanPage,/id="scan-content"/);
+assert.match(scanPage,/src="\/vulnerabilities\.js(?:\?[^"]*)?"/);
 assert.match(await (await fetchLocal('/vulnerabilities.js')).text(),/Schedule scan/);
 assert.deepEqual((await json('/api/schedule/vulnerabilities')).hosts,[]);
 assert.equal((await unauthenticated('/api/schedule/vulnerabilities')).status,401);
@@ -65,7 +67,7 @@ async function checkPdf(path) {
   assert.match(pdf.headers.get('content-type'),/^application\/pdf$/);
   assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0,5).toString(),'%PDF-');
 }
-for (const kind of ['patch','vulnerabilities','winget']) {
+for (const kind of ['patch','vulnerabilities','winget','package-inventory']) {
   await checkPdf('/api/demo/reports/pdf?kind='+kind);
 }
 assert.equal((await fetchLocal('/api/demo/reports/pdf',{method:'POST'})).status,405);
@@ -74,6 +76,13 @@ assert.equal((await fetchLocal('/api/workspace',{
   method:'PUT',headers:{'Content-Type':'application/json',Origin:'https://example.invalid'},body:'{}'
 })).status,403);
 const data={hosts:[],guide:[],runs:[],history:[]};
+const host={id:'a',name:'test',site:'QA',env:'Test',group:'Ops',os:'Linux'};
+for (const duplicate of [{...host,id:'b',name:'TEST'},{...host,name:'other'}]) {
+  const invalid={...data,hosts:[host,duplicate]};
+  assert.equal((await fetchLocal('/api/workspace',{
+    method:'PUT',headers:{'Content-Type':'application/json',Origin:base},body:JSON.stringify({revision:0,data:invalid})
+  })).status,400);
+}
 assert.equal((await fetchLocal('/api/workspace',{
   method:'PUT',headers:{'Content-Type':'application/json',Origin:base},body:JSON.stringify({revision:0,data})
 })).status,200);
@@ -90,7 +99,7 @@ const {revision}=listing.definitions.find(item=>item.id===id);
 assert.equal((await reportPost('',{...definition,id,revision,recipients:['other@example.invalid']})).status,200);
 assert.equal((await reportPost('/send',{id,revision})).status,409);
 assert.equal((await json('/api/reports')).deliveries.length,0);
-for (const kind of ['vulnerabilities','winget']) {
+for (const kind of ['vulnerabilities','winget','package-inventory']) {
   const saved = await reportPost('',{...definition,kind});
   assert.equal(saved.status,200);
   const {id} = await saved.json();

@@ -439,7 +439,9 @@ func (a *agent) work() error {
 	boot:=bootID()
 	entry:=journal{ID:offered.ID,Phase:"executing",Job:offered,Boot:boot,Started:time.Now().Unix()}
 	if err:=saveJournal(journalPath,entry); err!=nil { return err }
-	if time.Now().UnixMilli()>=offered.Deadline { entry.Result=result{State:"action",Message:"The start window expired before the agent could start the job."} } else if offered.Action=="reboot" {
+	if time.Now().UnixMilli()>=offered.Deadline { entry.Result=result{State:"action",Message:"The start window expired before the agent could start the job."} } else if offered.Action=="reboot" && boot=="" {
+        entry.Result=result{State:"action",Message:"Restart not requested because the current boot ID could not be read."}
+    } else if offered.Action=="reboot" {
 		entry.Phase="reboot"; if err:=saveJournal(journalPath,entry); err!=nil { return err }
 		cmd:=[]string{"shutdown","-r","+1","Scheduled Patchplan restart"}; if a.cfg.Init=="openrc" { cmd=[]string{"/sbin/reboot"} }
 		if _,err:=runCommand(cmd,30*time.Second); err!=nil { entry.Result=result{State:"failed",Message:"Could not schedule restart: "+safeError(err)} } else { return nil }
@@ -566,7 +568,7 @@ func trimInventory(snapshot *inventory) {
 		trimmed:=false
 		trimmed = trimRows(snapshot.RepoPackages) || trimmed
 		trimmed = trimRows(snapshot.InstalledPackages) || trimmed
-		if len(snapshot.Updates)>0 { snapshot.Updates=snapshot.Updates[:len(snapshot.Updates)/2]; snapshot.Truncated=true; if snapshot.UpdateState!="error" { snapshot.UpdateState="partial" }; trimmed=true }
+		if !trimmed && len(snapshot.Updates)>0 { snapshot.Updates=snapshot.Updates[:len(snapshot.Updates)/2]; snapshot.Truncated=true; if snapshot.UpdateState!="error" { snapshot.UpdateState="partial" }; trimmed=true }
 		if !trimmed { snapshot.Notes=append(snapshot.Notes,"Inventory details were limited to fit the secure agent report size."); snapshot.Repos=nil; snapshot.InstalledPackages=nil; snapshot.RepoPackages=nil; return }
 		snapshot.Truncated=true
 	}
@@ -707,7 +709,7 @@ func (a *agent) resume(path string, entry journal) error {
 		return errors.New("interrupted job claim recovered; operator review required before execution")
 	}
 	if entry.Phase=="reboot" {
-		if entry.Boot!="" && entry.Boot!=bootID() { entry.Result=result{State:"verified",Message:"A new boot ID was observed after the scheduled restart."} } else if time.Now().Unix()-entry.Started<600 { return nil } else { entry.Result=result{State:"unknown",Message:"No new boot ID was observed within ten minutes. Verify the restart before releasing the host."} }
+		if bootChanged(entry.Boot, bootID()) { entry.Result=result{State:"verified",Message:"A new boot ID was observed after the scheduled restart."} } else if time.Now().Unix()-entry.Started<600 { return nil } else { entry.Result=result{State:"unknown",Message:"No new boot ID was observed within ten minutes. Verify the restart before releasing the host."} }
 		entry.Phase="result"; if err:=saveJournal(path,entry); err!=nil { return err }; return a.deliver(path,entry)
 	}
 	if entry.Phase=="executing" { entry.Phase="result"; entry.Result=result{State:"unknown",Message:"The agent restarted during a package operation. Verify package status before releasing the host."}; if err:=saveJournal(path,entry); err!=nil { return err }; return a.deliver(path,entry) }
@@ -1280,6 +1282,10 @@ func cgroupDirs(mountpoint,root,groupPath string) []string {
 	dirs:=[]string{}
 	for dir:=base;;dir=filepath.Dir(dir) { dirs=append(dirs,dir); if dir==mountpoint { break }; parent:=filepath.Dir(dir); if parent==dir||!strings.HasPrefix(parent,mountpoint) { return nil } }
 	return dirs
+}
+
+func bootChanged(previous, current string) bool {
+	return previous != "" && current != "" && previous != current
 }
 
 func bootID() string { b,_:=os.ReadFile("/proc/sys/kernel/random/boot_id"); return strings.TrimSpace(string(b)) }

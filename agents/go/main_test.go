@@ -220,3 +220,14 @@ func TestPackageQueryOutputIsNotLimitedToJobLogSize(t *testing.T) {
 		t.Fatal("job log should retain a bounded excerpt")
 	}
 }
+
+func TestBootChangeRequiresTwoReadableIdentities(t *testing.T) {
+	for _, pair := range [][2]string{{"", ""}, {"before", ""}, {"", "after"}, {"same", "same"}} {
+		if bootChanged(pair[0], pair[1]) {
+			t.Fatal("Restart verified without two distinct boot IDs")
+		}
+	}
+	if !bootChanged("before", "after") {
+		t.Fatal("New boot ID was ignored")
+	}
+}

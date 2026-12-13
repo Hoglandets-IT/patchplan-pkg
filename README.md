@@ -1,6 +1,8 @@
 # Patchplan
 
-Version 2.0.130
+Version 2.0.141
+
+Operations shows Limited inventory when WinGet reports limited application coverage but delivers all counted rows and a current update check. This alone does not require action.
 
 Self-hosted patch management for Linux and Windows. Track inventory and update offers, schedule controlled patching and restarts, and review rollout, compliance and vulnerability reports.
 
@@ -83,12 +85,14 @@ Enterprise enrollment uses a device certificate, a one-time enrollment code and 
 | Patch management | Compare installed and repository versions, inspect update offers and queue patches. |
 | Scheduling | Manage patch and reboot jobs and review per-host results. |
 | Vulnerabilities | Review Linux OS package findings from Trivy. |
-| Reports | Generate compliance, WinGet and vulnerability reports. |
+| Reports | Generate compliance, package inventory, WinGet and vulnerability reports. |
 | Rollout Status | Review host checks and evidence across a rollout. |
 
 A host is **Verified** when agents report, patch inventory is complete and current, and no pending patch, restart or unresolved run needs attention. Patchplan fills in the reported OS version when available. A required reboot remains visible until a later report confirms a newer boot.
 
-CSV host imports use `hostname,os,site,environment,group`. **Show sample data** opens demo hosts, patch offers and sample reports. Email delivery and schedule changes require the live workspace.
+Use **Host inventory → Bulk edit** to assign an optional **Team** and **System** to each host. Blank bulk fields preserve current values. Clear a value on the individual host card. Reports combine these filters with any selected hosts. Scheduled reports apply the filters when they run. Team and System do not change patch targets or permissions.
+
+CSV host imports use `hostname,os,site,environment,group` with optional `team` and `system` columns. **Show sample data** opens demo hosts, patch offers and sample reports. Email delivery and schedule changes require the live workspace.
 
 ## Agents
 
@@ -204,3 +208,45 @@ Live overview, agent status, host status, patch inventory and scheduling refresh
 Copyright (C) 2026 dosenthegit and Patchplan contributors. Patchplan code and documentation are licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE). This applies to Patchplan itself, not to third-party components. Components included with the Docker image keep their own licenses and notices; for example, Trivy is under Apache License 2.0, documented in `licenses/trivy/`. Review each component’s terms before redistributing the image. Source availability requirements apply when you distribute Patchplan or make a modified version available for network use.
 
 [Security](deployment/SECURITY.md) · [Docker Hub](https://hub.docker.com/r/d0sn/patchplan) · [GitHub](https://github.com/dosenthegit/patchplan)
+
+## Workspace navigation in 2.0.141
+
+- **Overview** opens filtered views for updates, incomplete reports, overdue patches, agent contact and recent failures. Critical counts are reported Linux package findings. The same CVE can occur on several hosts or packages. Missing evidence is not proof of compliance.
+- **Host inventory** opens a live host card with Overview, Properties, Updates, Installed packages, Maintenance and Agent logs. Use Properties for edits. Use Bulk edit for team, system, group, site and environment.
+- **Package inventory** lists reported software and installed KBs. **Patches** defaults to reported updates. Old host inventory and repository detail links remain available.
+- **Scheduling** applies team and system filters to plans and their run history. Membership is based on current plan targets. Historical results retain original targets.
+- **Operations** includes rollout verification, attention, restart and compliance views. Patch compliance lists the first 500 overdue offers ordered by deadline, before local filtering.
+- **Change history** combines workspace history with the latest 200 package changes and, for administrators, up to 200 audit records. The security audit has its own searchable tab and JSON export.
+- **Settings** gathers General, Agents, Patch policies, Maintenance windows, Notifications, Access control and Backup. Administrators can set regular scans to 1–12 hours (default 6). Docker-managed settings are read-only.
+
+Use Search in the header to find hosts, software, KBs and reported Linux CVEs. Table options applies to displayed rows. Sorting and CSV export are page-local. Column preferences stay in the current browser. Dates use the workspace time zone. Input fields for manual verification still use the device time zone.
+
+### Health and history
+
+Open **Operations** in the live workspace. **Health** separates contact, inventory, job, installation and restart status. Counts use agent-reported totals. A dash means no count was provided. Deadlines measure time since the first observed offer for the same package and version. Defaults are 7 days for security offers and 30 days for other offers. A stale or incomplete report cannot establish compliance.
+
+**Change history → Package changes** starts with the first complete snapshot per channel after upgrade. Compare subsequent complete snapshots to see installations, removals and changed versions, including manual changes. A version change can also be a downgrade. Identity comes from the reported package, KB or normalized application and publisher. Renames can appear as removal and installation. The server keeps 2,000 changes per host and displays the newest 200 matches. Saved filters for hosts, agents, patches and package inventory are local to the account, mode and browser.
+
+An interrupted reboot can be verified after a later boot and a fresh successful scan. For selected packages, recovery also requires complete package evidence, no outstanding offers and the expected version or exact KB. Recovery records that the target is present without attributing the installation to Patchplan. All-package jobs and ambiguous outcomes still require review. Recovery never replays an installation or releases a failed pilot automatically.
+
+### Policies and backups
+
+Administrators can configure these options in **Settings**. They start disabled.
+
+- Maintenance windows limit when a patch or restart can start. Rules use the workspace time zone, Sunday 0 through Saturday 6. Overnight windows belong to the start day. Alternatives in the same scope are combined. Different matching scopes must overlap. Start deadlines still apply. Jobs can expire while a window is closed. Running jobs continue.
+- Team restrictions apply to Enterprise operator actions. Assign exact user IDs and team names. Operators must select explicit hosts and can edit only their own eligible plans. Team membership is checked again at dispatch. Administrators remain global. Existing ownerless plans remain global, so review them before activation. These controls do not isolate read access.
+- Enter recipients to enable incident email using the report SMTP settings. Every minute Patchplan checks current offline channels, failed or interrupted jobs and pending restarts. Persistent incidents are suppressed after acceptance. Partial delivery can cause retries. Check SMTP before activation.
+- Choose a backup interval from 1 to 168 hours, or 0 to disable. Manual and automatic copies share retention (1 to 90). SQLite integrity and foreign keys are checked before rotation. Backups contain sensitive data. Protect the volume and keep separate off-host copies. The database excludes external configuration, certificates and secrets mounted separately.
+
+### Restore rehearsal
+
+Stop the service. In the directory containing compose.yaml, substitute an actual backup filename.
+
+```sh
+docker compose stop workspace
+docker compose run --rm --no-deps --entrypoint node workspace backup.mjs patchplan-TIMESTAMP-UUID.sqlite
+```
+
+The command creates a separate verified restored.sqlite inside the data volume. It refuses to overwrite an existing restore. Plans and report schedules are disabled, waiting jobs cancelled, running jobs marked unknown and pending agent upgrades cleared. Keep the original database and all its SQLite sidecars together. Test the restored file in a separate isolated volume as patchplan.sqlite with no old WAL or SHM files. Review agent identities, pending removals, alert recipients, policies and schedules before reconnecting agents. Restart the original instance with `docker compose start workspace` after a rehearsal.
+
+Run `PATCHPLAN_TIMEZONE=Europe/Stockholm node scripts/benchmark.mjs` to measure synthetic 500 and 1,000 host datasets with 100 packages per host. The process-local inventory cache retains at most eight small pages and invalidates on inventory writes. Compare first reads and repeated reads separately.

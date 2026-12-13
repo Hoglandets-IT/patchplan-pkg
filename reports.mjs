@@ -8,7 +8,7 @@ import { makeReportPdf } from './report-pdf.mjs';
 
 const day = 86_400_000;
 const detailsLimit = 500;
-const scopeFields = ['os','site','env','group','distribution'];
+const scopeFields = ['os','site','env','group','team','system','distribution'];
 const email = value => typeof value === 'string' && value.length <= 254 &&
   /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z0-9]{2,}$/i.test(value);
 const requireValue = (ok,message,status) => { if (!ok) throw new InputError(message,status); };
@@ -48,6 +48,7 @@ export function reports(db, readInventory, env = process.env, clock = Date.now, 
   query(`UPDATE report_delivery SET status='unknown',detail='Interrupted before a final SMTP result was saved.',finished=? WHERE status='sending'`).run(clock());
   let pending = null, stopping = false;
 
+  let readPackages;
   const packages = query(`
     WITH selection AS (
       SELECT json_extract(value,'$.id') AS id,json_extract(value,'$.channels') AS channels FROM json_each(?)
@@ -131,7 +132,8 @@ export function reports(db, readInventory, env = process.env, clock = Date.now, 
     inventory.details=inventory.details.filter(host=>scopeFields.every(key=>!report.scope[key] || host[key]===report.scope[key]) &&
       (!report.scope.hosts?.length || report.scope.hosts.includes(host.id)));
     if (report.kind==='package-inventory') {
-      const packages=packageInventory(db)(new URLSearchParams(report.scope),detailsLimit,inventory.details.map(host=>host.id));
+      readPackages ??= packageInventory(db,clock);
+      const packages=readPackages(new URLSearchParams(report.scope),detailsLimit,inventory.details.map(host=>host.id));
       return makeReportPdf(report,inventory,packages);
     }
     if (report.kind==='vulnerabilities') {
@@ -259,7 +261,7 @@ export function reports(db, readInventory, env = process.env, clock = Date.now, 
     const hosts=readInventory().details;
     const sort = (a,b)=>a.localeCompare(b,'en',{numeric:true});
     const result=Object.fromEntries(scopeFields.filter(key=>key!=='distribution').map(key=>[key,readOptions(key).sort(sort)]));
-    result.hosts=hosts.map(({id,name,os,distribution,site,env,group})=>({id,name,os,distribution,site,env,group}))
+    result.hosts=hosts.map(({id,name,os,distribution,site,env,group,team,system})=>({id,name,os,distribution,site,env,group,team,system}))
       .sort((a,b)=>sort(a.name,b.name));
     result.distributions=Object.fromEntries(['Linux','Windows'].map(os=>[os,
       [...new Set(hosts.filter(host=>host.os===os).map(host=>host.distribution).filter(Boolean))].sort(sort)
@@ -275,5 +277,9 @@ export function reports(db, readInventory, env = process.env, clock = Date.now, 
     return query('SELECT DISTINCT json_extract(h.value,?) AS value FROM rollout_workspace w,json_each(w.payload,\'$.hosts\') h WHERE w.id=1')
       .all('$.'+key).map(row=>row.value).filter(value=>typeof value==='string' && value);
   }
-  return {api,tick,options,preview,stop:()=>{stopping=true;return pending;}};
+  return {configured:Boolean(smtp.transporter),api,tick,options,preview,async notify(to,text){
+    if(!smtp.transporter)throw Error('SMTP unavailable');
+    const sent=await smtp.transporter.sendMail({from:smtp.from,to,subject:'Patchplan operations',text});
+    if(!sent.accepted?.length||sent.rejected?.length)throw Error('Alert delivery incomplete');
+  },stop:()=>{stopping=true;return pending;}};
 }

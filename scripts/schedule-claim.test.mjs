@@ -1280,3 +1280,172 @@ test('package inventory filters Linux packages and offers without exposing host-
   assert.equal(rows({host:'two',scope:'user'}).length,0);
   assert.equal(rows({identity:'bash',scope:'linux'})[0].installed,'5');
 });
+
+test('incomplete package evidence cannot produce a clear inventory',async ()=>{
+  const {normalizeInventory}=await import('../inventory.mjs');
+  const raw={system:{},updateState:'ok',repoState:'ok',repos:[],updates:[{}],
+    installedPackages:{state:'ok',rows:[{}]},repoPackages:{state:'ok',rows:[null]}};
+  const scan=normalizeInventory(raw);
+  assert.equal(scan.truncated,true);
+  assert.equal(scan.updateState,'partial');
+  assert.equal(scan.installedPackages.state,'partial');
+  assert.equal(scan.repoPackages.state,'partial');
+});
+
+test('package inventory keeps team and system filters, groups KBs and flags missing evidence',t=>{
+  const f=setup(t);
+  f.db.exec(`UPDATE rollout_workspace SET payload=json_set(payload,'$.hosts[0].team','Ops','$.hosts[0].system','ERP')`);
+  const token=f.register('one','windows-update');
+  const get=params=>f.api('schedule/package-inventory',null,null,params);
+  assert.equal(get({team:'Ops',scope:'windows-update'}).incomplete,1);
+  f.inventory(token,{system:{},repoState:'ok',updateState:'ok',repos:[],updates:[],
+    installedPackages:{state:'ok',rows:[{name:'Fix',installed:'KB123456, KB234567'},{name:'Duplicate',installed:'KB123456'}]}});
+  assert.equal(get({team:'Ops',system:'ERP',q:'kb123456'}).total,1);
+  assert.equal(get({team:'Ops',system:'Other'}).total,0);
+  assert.equal(get({scope:'windows-update',host:'one'}).total,2);
+  assert.equal(get({scope:'windows-update',host:'one'}).incomplete,0);
+  f.advance(13*60*minute);
+  assert.equal(get({scope:'windows-update',host:'one'}).incomplete,1);
+});
+
+import {snapshot,restore,service} from '../backup.mjs';
+import {windowOpen} from '../operations.mjs';
+test('maintenance and team policy are checked again at confirmation',t=>{
+  const f=setup(t), token=f.register('one','windows-update'),o=f.schedule.ops;
+  f.plan('reboot');f.advance(minute);
+  const job=f.poll(token);
+  const rule={key:'group',value:'QA',days:[0],start:'22:00',end:'02:00'};
+  o.save({...o.settings(),windows:[rule]});
+  assert.equal(f.claim(token,job),false);
+  assert.equal(o.health()[0].window,false);
+  assert.equal(windowOpen({group:'QA'},[rule],Date.parse('2026-12-06T23:10:00Z')),true);
+  o.save({...o.settings(),restrict:true,teams:[{user:'sam',team:'QA'}]});
+  assert.throws(()=>o.authorize({role:'operator',id:'sam'},'/api/schedule/plans',{scope:'selected',targets:['one']}),/Team access/);
+  assert.throws(()=>o.save({...o.settings(),revision:0}),/Reload/);
+});
+test('partial inventories never remove packages and complete versions are compared',t=>{
+  const f=setup(t),o=f.schedule.ops,token=f.register('one','windows-update');
+  const scan=(rows,total)=>f.inventory(token,{system:{},updateState:'ok',repoState:'ok',updates:[],repos:[],installedPackages:{state:'ok',rows,total}});
+  scan([{name:'Fix',installed:'KB1234567'}],1);
+  scan([],1);
+  assert.equal(o.history('one','').length,0);
+  assert.equal(o.health().find(h=>h.id==='one').coverage,'partial');
+  scan([],0);
+  assert.equal(o.history('one','')[0].before,'KB1234567');
+});
+test('only a new boot with a complete update scan recovers interrupted reboot',t=>{
+  const f=setup(t),token=f.register('one','windows-update');
+  f.plan('reboot');f.advance(minute);
+  const job=f.poll(token);
+  assert.ok(f.claim(token,job));
+  f.advance(90*minute);
+  f.db.prepare("UPDATE schedule_result SET state='unknown',finished=? WHERE run_id=?").run(f.time()-minute,job.id);
+  const scan=(boot,updateState)=>f.inventory(token,{system:{boot},updateState,repoState:'ok',updates:[],repos:[]});
+  scan(f.time()-100*minute,'ok');
+  scan(f.time()-2*minute,'partial');
+  assert.equal(f.results(job.id)[0].state,'unknown');
+  scan(f.time()-2*minute,'ok');
+  assert.equal(f.results(job.id)[0].state,'verified');
+});
+test('verified snapshot retention and restore to a separate paused database',async t=>{
+  const f=setup(t),root=mkdtempSync(join(tmpdir(),'backup-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  f.db.exec(readFileSync(new URL('../drizzle/0005_reports.sql',import.meta.url),'utf8'));
+  f.plan('reboot');
+  const old=await snapshot(f.db,root,1),file=await snapshot(f.db,root,1);
+  await assert.rejects(restore(root,old));
+  const copy=new DatabaseSync(await restore(root,file));
+  assert.equal(copy.prepare('SELECT cancelled FROM schedule_plan').get().cancelled,1);
+  copy.close();
+  assert.equal(f.db.prepare('SELECT cancelled FROM schedule_plan').get().cancelled,0);
+  await assert.rejects(restore(root,file));
+});
+test('operations notifications are deduplicated after acceptance',async t=>{
+  const f=setup(t),o=f.schedule.ops;
+  o.save({...o.settings(),alerts:'ops@example.com'});
+  const calls=[];
+  const s={ops:{settings:o.settings,health:()=>[{id:'a',name:'a',channel:'linux',contact:'Offline',job:'failed',jobTime:1}]},rebootRequiredHosts:()=>['a']};
+  for(let i=0;i<2;i++){
+    const task=service(f.db,'',s,{notify:async(to,text)=>calls.push(text)});
+    task.tick();await task.stop();
+  }
+  assert.equal(calls.length,1);
+  assert.match(calls[0],/Offline.*\n.*failed.*\n.*Restart required/);
+});
+
+test('team reassignment prevents dispatch for an operator plan',t=>{
+  const f=setup(t),o=f.schedule.ops,token=f.register('one','windows-update');
+  const move=team=>f.db.prepare("UPDATE rollout_workspace SET payload=json_set(payload,'$.hosts[0].team',?)").run(team);
+  move('Alpha');
+  o.save({...o.settings(),restrict:true,teams:[{user:'sam',team:'Alpha'}]});
+  const create=targets=>f.schedule.api('/api/schedule/plans','POST',{name:'Restart',action:'reboot',confirmReboot:true,
+    wall:wallTime(f.time()+minute),repeat:'once',window:60,parallel:1,scope:'selected',targets},null,null,'',true,{role:'operator',id:'sam'});
+  assert.throws(()=>create(['one','two']),/Team access/);
+  create(['one']);
+  move('Beta');f.advance(minute);
+  assert.equal(f.poll(token),null);
+  move('Alpha');
+  assert.ok(f.poll(token));
+});
+test('inventory cache invalidates when a different KB replaces the previous one',t=>{
+  const f=setup(t),token=f.register('one','windows-update');
+  const scan=installed=>f.inventory(token,{system:{},updateState:'ok',repoState:'ok',updates:[],repos:[],
+    installedPackages:{state:'ok',rows:[{name:'Update',installed}]}});
+  const list=()=>f.api('schedule/package-inventory',null,null,{scope:'windows-update'}).rows;
+  scan('KB1234567');
+  assert.equal(list()[0].installed,'KB1234567');
+  assert.equal(list()[0].installed,'KB1234567');
+  scan('KB1234568');
+  assert.equal(list()[0].installed,'KB1234568');
+});
+test('an interrupted KB job requires exact installed evidence and a later boot',t=>{
+  const f=setup(t),token=f.register('one','windows-update');
+  const scan=installed=>f.inventory(token,{system:{boot:f.time()-minute*2},updateState:'ok',repoState:'ok',updates:[],repos:[],
+    installedPackages:{state:'ok',rows:[{name:'Update',installed}]}});
+  f.api('schedule/plans',{name:'Update',action:'windows-update',scope:'selected',targets:['one'],packages:'KB1234567',
+    wall:wallTime(f.time()+minute),repeat:'once',window:60,parallel:1});
+  scan('KB1234566');f.advance(minute);
+  const job=f.poll(token);
+  assert.ok(f.claim(token,job));
+  f.advance(90*minute);
+  f.db.prepare("UPDATE schedule_result SET state='unknown',finished=? WHERE run_id=?").run(f.time()-minute,job.id);
+  scan('KB1234566');
+  assert.equal(f.results(job.id)[0].state,'unknown');
+  scan('KB1234567');
+  assert.equal(f.results(job.id)[0].state,'noop');
+});
+
+test('team and system restrict patch results, targets and schedule inventory',t=>{
+  const f=setup(t);
+  f.db.exec("UPDATE rollout_workspace SET payload=json_set(payload,'$.hosts[0].team','Ops','$.hosts[0].system','ERP','$.hosts[1].team','Dev','$.hosts[1].system','Web')");
+  for(const name of ['one','two']){
+    const token=f.register(name,'winget');
+    f.inventory(token,{system:{},updateState:'ok',repoState:'ok',repos:[],updates:[{id:'Vendor.App',candidate:'2'}]});
+  }
+  const params={channel:'winget',package:'Vendor.App',team:'Ops',system:'ERP'};
+  const list=p=>f.api('schedule/patches',null,null,p);
+  assert.equal(list(params).rows[0].host_count,1);
+  assert.equal(list({...params,system:'Web'}).total,0);
+  assert.deepEqual(f.api('schedule/patches/hosts',null,null,params).hosts.map(h=>h.host),['one']);
+  f.plan('reboot',['one']);
+  const result=f.api('schedule');
+  assert.equal(result.inventory[0].team,'Ops');
+  assert.deepEqual(result.plans[0].targetIds,['one']);
+});
+test('policy interval and deadline list reflect fresh and resolved evidence',t=>{
+  const f=setup(t),o=f.schedule.ops,token=f.register('one','winget');
+  assert.throws(()=>o.save({...o.settings(),interval:0}),/policy/);
+  o.save({...o.settings(),interval:2});
+  const report={system:{},updateState:'ok',repoState:'ok',repos:[],updates:[{id:'Vendor.App',candidate:'2',security:true}]};
+  f.inventory(token,report);
+  const due=()=>f.api('runner/poll',{},token).inventoryDue;
+  f.advance(119*minute);
+  assert.equal(due(),false);
+  f.advance(minute);
+  assert.equal(due(),true);
+  assert.equal(o.overdue().length,0);
+  f.advance(7*86400000);
+  assert.equal(o.overdue()[0].package,'Vendor.App');
+  f.inventory(token,{...report,updates:[]});
+  assert.equal(o.overdue().length,0);
+});

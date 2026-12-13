@@ -35,6 +35,20 @@ export default {
           !Array.isArray(data.runs) || !Array.isArray(data.history) || !Array.isArray(data.guide)) {
         return json({ message: 'Invalid workspace format.' }, 400);
       }
+      const ids=new Set(), identities=new Set();
+      for (const host of data.hosts) {
+        if (!['id','name','site','env','group'].every(key=>typeof host?.[key]==='string' && host[key].trim()) ||
+            !['Linux','Windows'].includes(host.os) ||
+            ['team','system'].some(key=>host[key]!=null && typeof host[key]!=='string')) {
+          return json({message:'Invalid host details.'},400);
+        }
+        const identity=JSON.stringify([host.name,host.site,host.env].map(v=>v.trim().toLowerCase()));
+        if (ids.has(host.id) || identities.has(identity)) {
+          return json({message:'Duplicate host ID or hostname within the same site and environment.'},400);
+        }
+        ids.add(host.id);
+        identities.add(identity);
+      }
       if (revision !== 0) {
         const saved=await env.DB.prepare('SELECT revision, payload FROM rollout_workspace WHERE id = 1').first();
         if (saved?.revision===revision) {

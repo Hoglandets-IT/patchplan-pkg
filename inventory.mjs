@@ -27,7 +27,7 @@ function normalizeInstalledPackages(raw) {
   const rows = raw.rows.slice(0,2500).filter(record).map(item=>({
     ...fields(item,['id','name','installed','latest','latestSource']), comparison:comparison(item),
   })).filter(item=>item.name && item.installed);
-  const total = Math.max(rows.length,maximum(raw.total,100000));
+  const total = Math.max(raw.rows.length,maximum(raw.total,100000));
   return {state:raw.state==='ok' && total>rows.length ? 'partial' : raw.state,total,rows};
 }
 
@@ -39,7 +39,7 @@ function normalizeRepoPackages(raw, repoCount) {
     ...fields(item,['name','installed','candidate','latest','latestSource']), comparison:comparison(item),
     installedRepos:references(item.installedRepos), updateRepos:references(item.updateRepos)
   })).filter(item=>item.name);
-  const total = Math.max(rows.length, maximum(raw.total,100000));
+  const total = Math.max(raw.rows.length, maximum(raw.total,100000));
   return {state:raw.state === 'ok' && total > rows.length ? 'partial' : raw.state, total, rows};
 }
 
@@ -60,12 +60,13 @@ export function normalizeInventory(raw) {
   const repos = raw.repos.slice(0,maxRepos).filter(record).map(item=>({
     ...fields(item,['name','kind','suite','status']), address:originOnly(item.address)
   })).filter(item=>item.name || item.address);
+  const missingUpdates = updates.length !== raw.updates.length;
   const total = Math.max(updates.length, maximum(raw.total, 100000));
   return {
     system, updates, repos, total, repoPackages:normalizeRepoPackages(raw.repoPackages,repos.length),
-    installedPackages:normalizeInstalledPackages(raw.installedPackages), packageComparison:raw.packageComparison===true, updateState:raw.updateState, repoState:raw.repoState,
+    installedPackages:normalizeInstalledPackages(raw.installedPackages), packageComparison:raw.packageComparison===true, updateState:missingUpdates && raw.updateState==="ok" ? "partial" : raw.updateState, repoState:raw.repoState,
     notes:uniqueText(raw.notes, 12),
-    truncated:raw.truncated === true || total > updates.length || raw.repos.length > maxRepos
+    truncated:missingUpdates || raw.truncated === true || total > updates.length || raw.repos.length > maxRepos
   };
 }
 
@@ -100,7 +101,7 @@ export const distributionReport = `SELECT json_extract(d.payload,'$.system.os') 
     AND length(trim(json_extract(d.payload,'$.system.os')))>0
   ORDER BY d.received DESC, d.channel LIMIT 1`;
 
-export function inventories(db, listHosts, now, registeredRunners) {
+export function inventories(db, listHosts, now, registeredRunners,intervalHours=()=>6) {
   const summarySql = `SELECT i.host,i.channel,i.received,i.update_state,i.total,i.scan_error,i.scan_error_at,i.scan_started_at,i.scan_requested,
     json_extract(i.payload,'$.truncated') AS truncated,
     json_extract(i.payload,'$.system.os') AS os, json_extract(i.payload,'$.system.version') AS version,
@@ -141,7 +142,7 @@ export function inventories(db, listHosts, now, registeredRunners) {
         if (request.wantRepoPackages === true && !packageData.type ||
             request.wantInstalledPackages === true && packageData.comparison !== 1) return true;
       }
-      const interval = ['error','partial'].includes(row.update_state) ? 3600000 : 6*3600000;
+      const interval = ['error','partial'].includes(row.update_state) ? 3600000 : intervalHours()*3600000;
       return time-row.received >= interval || completed.get(runner.host,runner.channel).finished > row.received;
     },
     save(runner, snapshot, time) {
@@ -175,7 +176,7 @@ export function inventories(db, listHosts, now, registeredRunners) {
     hostSummary(id) { return hostSummary.all(id); },
     list() {
       const distros = distributionByHost();
-      const hosts = listHosts().map(({id,name,os,site,env,group})=>({id,name,os,site,env,group,distribution:distros.get(id) ?? 'Unknown'}));
+      const hosts = listHosts().map(({id,name,os,site,env,group,team,system})=>({id,name,os,site,env,group,team,system,distribution:distros.get(id) ?? 'Unknown'}));
       const {details,serverTime} = this.dashboard({rollout:true});
       const coverage = Object.fromEntries(details.map(row=>[row.id,{status:row.status,complete:row.complete,issues:row.inventoryIssues}]));
       return { hosts, coverage, snapshots:summary.all().map(({host,channel,received,update_state,total,active,after_patch,scan_error,scan_error_at,scan_started_at})=>
@@ -220,7 +221,7 @@ export function inventories(db, listHosts, now, registeredRunners) {
         if (awaitingScan) stats.awaitingScan++;
         stats[status]++;
         if (report || rollout) details.push({ id:host.id, name:host.name, os:host.os, osName:name, version,
-          site:host.site, env:host.env, group:host.group, ...(distros ? {distribution:distros.get(host.id)} : {}), status, offers, currentOffers, awaitingScan, received:active[0]?.received,
+          site:host.site, env:host.env, group:host.group, team:host.team||'', system:host.system||'', ...(distros ? {distribution:distros.get(host.id)} : {}), status, offers, currentOffers, awaitingScan, received:active[0]?.received,
           complete:current, channels:fresh.map(row=>row.channel),
           ...(rollout ? {
             inventoryEvidence:[...expected].map(channel=>{

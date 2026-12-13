@@ -663,11 +663,14 @@ def collect_trivy_evidence(config):
 
 
 def work(config, journal_path):
-    boot_id = BOOT.read_text().strip()
+    try:
+        boot_id = BOOT.read_text().strip()
+    except OSError:
+        boot_id = ""
     entry = json.loads(journal_path.read_text()) if journal_path.exists() else None
     if entry and entry["phase"] != "claiming":
         if entry["phase"] == "reboot":
-            if entry["boot"] != boot_id:
+            if boot_id and entry.get("boot") and entry["boot"] != boot_id:
                 observed = datetime.datetime.now(datetime.timezone.utc).isoformat()
                 entry["result"] = result("verified", f"A new boot ID was observed: {observed}.")
             elif time.time() - entry["time"] < 600:
@@ -750,6 +753,8 @@ def work(config, journal_path):
     try:
         if time.time() * 1000 >= job["deadline"]:
             entry["result"] = result("action", "The start window expired before the agent could start the job.")
+        elif job["action"] == "reboot" and not boot_id:
+            entry["result"] = result("action", "Restart not requested because the current boot ID could not be read.")
         elif job["action"] == "reboot":
             entry.update(phase="reboot", boot=boot_id, time=time.time())
             save(journal_path, entry)

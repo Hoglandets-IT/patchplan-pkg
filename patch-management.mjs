@@ -11,7 +11,7 @@ export function isPatchPackage(channel, value) {
   return typeof value === 'string' && pattern?.test(value) === true;
 }
 
-const filters = ['os','site','env','host','group','channel','distribution'];
+const filters = ['os','site','env','host','group','team','system','channel','distribution'];
 const orders = {
   package:'display_name COLLATE NOCASE ASC, channel ASC, package ASC',
   hosts:'host_count DESC, display_name COLLATE NOCASE ASC, channel ASC, package ASC',
@@ -25,7 +25,7 @@ const base = registeredRunners => `
   WITH host_inventory AS (
     SELECT json_extract(h.value,'$.id') AS host, json_extract(h.value,'$.name') AS host_name,
       json_extract(h.value,'$.os') AS os, json_extract(h.value,'$.site') AS site,
-      json_extract(h.value,'$.env') AS env, json_extract(h.value,'$.group') AS host_group
+      json_extract(h.value,'$.env') AS env, json_extract(h.value,'$.group') AS host_group,h.value->>'team' team,h.value->>'system' system
     FROM rollout_workspace w, json_each(w.payload,'$.hosts') h WHERE w.id=1
   ), snapshots AS (
     SELECT h.*,i.channel,i.received,i.update_state,i.payload,i.scan_error_at,
@@ -36,7 +36,7 @@ const base = registeredRunners => `
     FROM host_inventory h JOIN runner_inventory i ON i.host=h.host
     WHERE (:os='' OR h.os=:os) AND (:site='' OR h.site=:site) AND (:env='' OR h.env=:env)
       AND (:distribution='' OR host_distribution(h.os,(${distributionReport}))=:distribution)
-      AND (:host='' OR h.host=:host) AND (:group='' OR h.host_group=:group) AND (:channel='' OR i.channel=:channel)
+      AND (:team='' OR h.team=:team) AND (:system='' OR h.system=:system) AND (:host='' OR h.host=:host) AND (:group='' OR h.host_group=:group) AND (:channel='' OR i.channel=:channel)
   ), reported AS MATERIALIZED (
     SELECT s.host,s.host_name,s.os,s.site,s.env,s.host_group,s.channel,s.received,s.update_state,s.registered,s.needs_scan,s.scan_error_at,s.truncated,
       coalesce(json_extract(u.value,'$.id'),'') AS reported_id,

@@ -1,16 +1,12 @@
+import {refreshed} from './workspace.js?v=2.0.141';
 import { timeZone } from '/workspace-timezone.js';
 import { canRefreshInBackground, startAutoRefresh } from './auto-refresh.js';
-import { isDemoMode } from './model.js';
+import { isDemoMode, jobStates as states } from './model.js?v=2.0.141';
 const demo = isDemoMode();
 const $ = q => document.querySelector(q);
 const e = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const actions = {linux:'Linux · package updates','windows-update':'Windows Update',winget:'WinGet',reboot:'Restart',trivy:'Trivy vulnerability scan'};
 const recurrence = {once:'One time',daily:'Daily',weekly:'Weekly'};
-const states = {
-  scanned:['Scan completed','green'], waiting:['Waiting','neutral'], running:['Started','blue'], installed:['Installed','green'], verified:['Restart verified','green'],
-  failed:['Failed','red'], action:['Action required','amber'], unknown:['Verification pending','amber'],
-  missed:['Start window missed','amber'], cancelled:['Cancelled','neutral'], noop:['No updates available','neutral']
-};
 const planStates = {
   paused:['Pilot rollout paused','amber'], pilot:['Awaiting pilot verification','amber'], active:['Active','green'], waiting:['Waiting for an agent','amber'], running:['Running','blue'],
   issues:['Completed with issues','amber'], finished:['Completed','neutral'], cancelled:['Cancelled','neutral']
@@ -58,15 +54,20 @@ const scheduleFilters = document.createElement('div');
 scheduleFilters.className='filter-bar schedule-filters';
 scheduleFilters.innerHTML='<input name="q" type="search" aria-label="Search schedules" placeholder="Search schedules…">'+
   [['status','All statuses',Object.entries(planStates).map(([key,[label]])=>[key,label])],
-   ['repeat','All recurrences',Object.entries(recurrence)],['action','All actions',Object.entries(actions)]]
+   ['team','All teams',[]],['system','All systems',[]],['repeat','All recurrences',Object.entries(recurrence)],['action','All actions',Object.entries(actions)]]
     .map(([name,label,rows])=>'<select name="'+name+'" aria-label="'+label+'">'+options([['',label],...rows],'')+'</select>').join('')+
   '<button class="button" type="button">Clear filters</button><span role="status"></span>';
 $('#schedule-content').before(scheduleFilters);
 
 function selectedPlans() {
   const values=Object.fromEntries([...scheduleFilters.querySelectorAll('input,select')].map(control=>[control.name,control.value.trim()]));
+  history.replaceState({...history.state,schedule:values},'');
   const search=values.q.toLowerCase();
   const plans=info.plans.filter(plan=>
+    (!(values.team||values.system)||(plan.targetIds||[]).some(id=>{
+      const h=hostsById.get(id);
+      return h&&(!values.team||h.team===values.team)&&(!values.system||h.system===values.system);
+    })) &&
     (!values.status || plan.status===values.status) &&
     (!values.repeat || plan.repeat===values.repeat) &&
     (!values.action || plan.action===values.action) &&
@@ -102,13 +103,24 @@ async function refresh(background = false) {
   $('#create').hidden=!info.canSchedule;
   $('#clear-completed').hidden=!info.canSchedule;
   hostsById = new Map(info.inventory.map(host=>[host.id,host]));
+  for(const key of ['team','system']){
+    const el=scheduleFilters.querySelector('[name='+key+']'),prev=el.value;
+    el.length=1;
+    for(const v of unique(info.inventory.map(h=>h[key])))el.add(new Option(v,v));
+    el.value=prev;
+  }
   registeredChannels = new Map();
   for (const runner of info.runners) {
     if (!registeredChannels.has(runner.host)) registeredChannels.set(runner.host,new Map());
     registeredChannels.get(runner.host).set(runner.channel,runner);
   }
+  if(!scheduleFilters.dataset.restored){
+    for(const c of scheduleFilters.querySelectorAll('[name]'))c.value=history.state?.schedule?.[c.name]||'';
+    scheduleFilters.dataset.restored='yes';
+  }
   if (currentRun && !selectedPlans().runs.some(run=>run.id===currentRun)) { currentRun=''; resultRequest++; }
   const previousResults = background && currentRun && $('#run-results');
+    refreshed();
   render();
   if (previousResults) $('#run-results').replaceWith(previousResults);
   if (currentRun) await results(currentRun,resultPage,background);
@@ -163,7 +175,7 @@ async function results(run, requestedPage, background = false) {
       (['linux','windows-update','winget'].includes(r.channel) && r.action!=='reboot' && r.action!=='trivy'?
         '<b>Package manager output</b>'+(r.report.packageOutput?'<pre>'+e(r.report.packageOutput)+'</pre>':
           '<p>No package manager output was reported for this run.</p>'):'')+'</details>' : '—')+verification;
-    return '<tr><td><b>'+e(r.hostname)+'</b></td><td>'+tag(label,tone)+(r.report?.reboot?' '+tag('Restart required','amber'):'')+
+    return '<tr><td><a href="/?host='+encodeURIComponent(r.host)+'#hosts">'+e(r.hostname)+'</a></td><td>'+tag(label,tone)+(r.report?.reboot?' '+tag('Restart required','amber'):'')+
       '</td><td>'+time(r.started)+'</td><td>'+time(r.finished)+'</td><td class="schedule-results">'+detail+
       (r.blocking_id?'<div class="schedule-action"><small>Blocked by '+e(r.blocking_name)+' · '+e(states[r.blocking_state][0])+'</small>'+
       button('View blocking run','run',r.blocking_id)+'</div>':'')+
@@ -392,7 +404,6 @@ document.addEventListener('click',async event=>{
 });
 if (demo) {
   $('#create').hidden=true;
-  $('.context').innerHTML='<i></i>Sample data';
   $('.page-head p').textContent='Explore sample schedules and run results.';
 }
 refresh().then(async()=>{

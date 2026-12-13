@@ -1,7 +1,8 @@
+import {refreshed} from './workspace.js?v=2.0.141';
 import { timeZone } from '/workspace-timezone.js';
 import { canRefreshInBackground, startAutoRefresh } from './auto-refresh.js';
 import { isDemoMode } from './model.js';
-import { showPatchManagement, refreshPatchRows } from './patchhantering.js?v=2.0.98';
+import { showPatchManagement, refreshPatchRows } from './patchhantering.js?v=2.0.141';
 
 const $ = selector => document.querySelector(selector);
 const escape = value => String(value ?? '').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -9,7 +10,7 @@ const params = new URLSearchParams(location.search);
 const demo = isDemoMode();
 const hostsView = params => params.get('view')==='hosts' || params.get('vy')==='hostar';
 let showHosts = hostsView(params);
-const initialStatus = query => ({pending:'Updates available',incomplete:'Incomplete inventory'})[query.get('status')] ?? '';
+const initialStatus = query => ({clear:'No updates reported',pending:'Updates available',incomplete:'Incomplete inventory'})[query.get('status')] ?? '';
 const channelName = { linux:'Linux', 'windows-update':'Windows Update', winget:'WinGet' };
 const statusLabel = {ok:'Completed',partial:'Partial results',error:'Inventory scan failed',unsupported:'Unsupported'};
 const date = new Intl.DateTimeFormat('en-GB',{dateStyle:'short',timeStyle:'short',timeZone});
@@ -17,7 +18,7 @@ const sortText = (a,b) => a.localeCompare(b,'en');
 const count = n => new Intl.NumberFormat('en-GB').format(n);
 const fmt = value => value ? date.format(value) : '—';
 const stale = (stamp, state, current) => current - stamp > (state === 'error' ? 3 : 12)*3600000;
-const filter = {query:'',os:'',distribution:'',site:'',env:'',group:'',state:initialStatus(params),page:0};
+const filter = {query:'',os:'',distribution:'',site:'',env:'',group:'',team:'',system:'',state:initialStatus(params),page:0};
 let installingAll = false;
 let info = null, activeHost = params.get('host') ?? '', loadId = 0, channel = '';
 let repoSelection = null, repoQuery = '', repoPage = 0;
@@ -56,7 +57,7 @@ function inventoryState(snapshots, coverage, serverTime) {
 function renderOverview() {
   const {hosts,snapshots,serverTime} = info;
   const byHost = Map.groupBy(snapshots,snap=>snap.host);
-  const fields = [['Operating system','os'],['Distribution','distribution'],['Site','site'],['Environment','env'],['Host group','group']];
+  const fields = [['Operating system','os'],['Distribution','distribution'],['Site','site'],['Environment','env'],['Host group','group'],['Team','team'],['System','system']];
   const menus = fields.map(([label,key])=>'<select aria-label="'+label+'" data-filter="'+key+'">'+
     options(label,[...new Set(hosts.filter(host=>key!=='distribution'||!filter.os||host.os===filter.os).map(host=>host[key]).filter(Boolean))].sort(sortText),filter[key])+'</select>').join('');
   const toolbar = '<div class="filter-bar schedule-filters"><label class="search"><input type="search" id="inventory-query" aria-label="Search hosts" placeholder="Search hosts…" value="'+escape(filter.query)+'"></label>'+
@@ -74,7 +75,7 @@ function renderHostRows(byHost = Map.groupBy(info.snapshots,s=>s.host), serverTi
     const hasUpdates = snapshots.some(scan=>['ok','partial'].includes(scan.update_state) && scan.total>0 && scan.active!==0 && scan.after_patch!==0 && !scan.scanError && !stale(scan.received,scan.update_state,serverTime));
     const matchStatus = filter.state==='Incomplete inventory' ? info.coverage?.[host.id]?.complete===false :
       filter.state==='Updates available' ? hasUpdates : filter.state===state;
-    return (!filter.state||matchStatus)&&['os','distribution','site','env','group'].every(key=>!filter[key]||filter[key]===host[key])&&
+    return (!filter.state||matchStatus)&&['os','distribution','site','env','group','team','system'].every(key=>!filter[key]||filter[key]===host[key])&&
       (!search||[host.name,host.site,host.env,host.group].join(' ').toLocaleLowerCase('en').includes(search));
   }).sort((a,b)=>sortText(a.name,b.name));
   const size=25,max=Math.max(1,Math.ceil(matches.length/size));
@@ -89,7 +90,7 @@ function renderHostRows(byHost = Map.groupBy(info.snapshots,s=>s.host), serverTi
     const coverageNotes = issues.map(issue=>'<small>'+escape(channelName[issue.channel] ?? issue.channel)+
       ' · '+escape(issue.reason)+'</small>').join('');
     return cells([
-      '<a class="text-btn" href="/patches?host='+encodeURIComponent(host.id)+'" data-open="'+escape(host.id)+'">'+escape(host.name)+'</a>',
+      '<a class="text-btn" href="/?host='+encodeURIComponent(host.id)+'#hosts">'+escape(host.name)+'</a> <a class="button" href="/patches?host='+encodeURIComponent(host.id)+'" data-open="'+escape(host.id)+'">Details</a>',
       display(host.os), display(host.site)+'<small>'+escape(host.env)+'</small>',display(host.group),
       (detail||tag('No report','neutral'))+coverageNotes,fmt(snaps[0]?.received)
     ]);
@@ -305,6 +306,7 @@ async function load(background = false) {
     if (loadId!==current || background && !canRefreshInBackground()) return;
     info=body;
     const currentTab = activeHost || showHosts ? '#package-host-view' : '#patch-view';
+    refreshed();
     $('#package-host-view').textContent = activeHost ? 'Return to all hosts and packages' : 'Hosts and installed packages';
     for (const selector of ['#patch-view','#package-host-view']) {
       const link=$(selector);
@@ -312,6 +314,7 @@ async function load(background = false) {
       if (selector===currentTab) link.setAttribute('aria-current','page');
       else link.removeAttribute('aria-current');
     }
+    document.querySelector('.patch-views').hidden=!(activeHost||showHosts);
     if (activeHost) renderDetail();
     else if (showHosts) renderOverview();
     else showPatchManagement($('#inventory-content'),info.hosts);
@@ -408,7 +411,6 @@ document.addEventListener('change',event=>{
 });
 window.addEventListener('popstate',()=>{const state=new URLSearchParams(location.search);activeHost=state.get('host')??'';showHosts=hostsView(state);filter.state=initialStatus(state);filter.page=0;repoSelection=null;installedQuery='';installedFilter='';installedPage=0;load();});
 if (demo) {
-  $('#workspace-mode').textContent='Sample data';
   $('#demo-inventory-banner').hidden=false;
 }
 load();

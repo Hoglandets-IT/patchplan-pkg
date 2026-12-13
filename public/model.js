@@ -112,7 +112,7 @@ export function importCsv(input) {
     if (!agents.includes(agent) || (report && (!Number.isFinite(Date.parse(report)) || Date.parse(report) > Date.now())) || (agent === 'Reporting' && !report)) {
       throw new Error('Check agent status and report time on data row ' + (i + 1) + '.');
     }
-    return { id: id(), name, os, osVersion: get('os version'), site, env, group, state:'Planned', agent,
+    return { id: id(), name, os, osVersion: get('os version'), site, env, group, team:get('team').trim(), system:get('system').trim(), state:'Planned', agent,
       report: report ? new Date(report).toISOString() : '', next:get('next action'), errorType:'', error:'',
       verified:'', evidence:'', note: get('note') };
   });
@@ -144,7 +144,7 @@ export function example() {
   });
   const result = empty();
   result.hosts = rows.map(([name,os,osVersion,site,env,group,state,agent],i) => ({
-    id: 'h'+i, name, os, osVersion, site, env, group, state, agent,
+    id: 'h'+i, team:os==='Linux'?'Infrastructure':'Workplace', system:group, name, os, osVersion, site, env, group, state, agent,
     report: agent === 'Reporting' ? hoursAgo(i === 4 || i === 22 ? 72 : 1 + i % 4) : '',
     verified: state === 'Verified' ? hoursAgo(4+i) : '',
     evidence: state === 'Verified' ? 'Example: agent report and service health check.' : '',
@@ -169,4 +169,13 @@ export function example() {
     { time:hoursAgo(26), title:'Pilot verified', detail:'Pilot · Linux web' }
   ];
   return result;
+}
+
+export const jobStates = {
+  scanned:['Scan completed','green'], waiting:['Waiting','neutral'], running:['Started','blue'], installed:['Installed','green'], verified:['Verified','green'],
+  failed:['Failed','red'], action:['Action required','amber'], unknown:['Verification required','amber'],
+  missed:['Start window missed','amber'], cancelled:['Cancelled','neutral'], noop:['No changes needed','neutral']
+};
+export function jobStatus(state) {
+  return Object.hasOwn(jobStates,state) ? jobStates[state] : [state==='None'?'No job':state||'—','neutral'];
 }

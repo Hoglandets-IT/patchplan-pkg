@@ -8,7 +8,7 @@ export function decodeWindowsEvidence(input) {
   if (input?.platform !== 'windows' || !version(input.build) || !field(input.product) ||
       !Array.isArray(input.apps) || input.apps.length > 2000 ||
       !input.apps.every(app => Array.isArray(app) && app.length === 3 &&
-        app.every(value => typeof value === 'string' && value.length <= 160) && field(app[1]))) {
+        app.every(value => typeof value === 'string' && value.length <= 512) && app[1].trim().length > 0)) {
     throw new Error('Invalid Windows inventory.');
   }
   return {platform:'windows', product:input.product, build:input.build, apps:input.apps};

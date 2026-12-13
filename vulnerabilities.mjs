@@ -131,12 +131,12 @@ export function vulnerabilities(db, central) {
     list(hosts, registered, removingHosts, now) {
       const rows = new Map(query(`SELECT host,available,last_seen,interval,queued,next_due,lease,expires,received,
         json_extract(result,'$.status') AS status,json_extract(result,'$.total') AS total,json_extract(result,'$.uniqueCves') AS uniqueCves, json_extract(result,'$.scopeCounts.running') AS runningCVEs FROM trivy_scan`).all().map(row=>[row.host,row]));
-      return hosts.filter(host=>(host.os==='Linux' || central && host.os==='Windows') && !removingHosts.has(host.id)).map(({id,name,site,env,group,os})=>{
+      return hosts.filter(host=>(host.os==='Linux' || central && host.os==='Windows') && !removingHosts.has(host.id)).map(({id,name,site,env,group,os,team,system})=>{
         const row=rows.get(id);
         const lastContact=registered.get(id);
         const capabilityKnown=Boolean(row && lastContact!=null && lastContact>=row.last_seen);
         const active=capabilityKnown && row.available===(central?2:1);
-        return {id,name,site,env,group,os,available:active, capabilityStatus:active?'ready':capabilityKnown?'unavailable':registered.has(id)?'awaiting':'unregistered',lastSeen:active?row.last_seen:null,
+        return {id,name,site,env,group,os,team,system,available:active, capabilityStatus:active?'ready':capabilityKnown?'unavailable':registered.has(id)?'awaiting':'unregistered',lastSeen:active?row.last_seen:null,
           status:row?.status, received:row?.received, total:row?.total, uniqueCves:row?.uniqueCves, runningCVEs:row?.runningCVEs,
           running:Boolean(row?.lease && row.expires>now), queued:row?.queued!=null, hours:row?.interval ?? 0, next:row?.next_due};
       });

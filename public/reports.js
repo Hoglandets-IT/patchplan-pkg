@@ -1,3 +1,4 @@
+import {refreshed} from './workspace.js?v=2.0.141';
 import { timeZone } from '/workspace-timezone.js';
 import { isDemoMode } from './model.js';
 
@@ -7,7 +8,7 @@ const $ = selector => document.querySelector(selector);
 const e = value => String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
 const date = new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone});
 const time = value=>value?date.format(value):'—';
-const scopes = {os:'Operating system',site:'Site',env:'Environment',group:'Host group',distribution:'Distribution'};
+const scopes = {os:'Operating system',site:'Site',env:'Environment',group:'Host group',team:'Team',system:'System',distribution:'Distribution'};
 const types = {patch:'Patch compliance',vulnerabilities:'Vulnerabilities (Linux)',winget:'WinGet','package-inventory':'Package inventory'};
 const cadence = {manual:'Manual only',once:'One time',daily:'Daily',weekly:'Weekly'};
 const states = {sending:['Sending','blue'],sent:['Accepted by SMTP','green'],partial:['Partially accepted','amber'],
@@ -56,6 +57,7 @@ function renderDemoReports() {
 
 async function refresh() {
   data=await request();
+    refreshed();
   $('#new-report').hidden=!(demo || data.canManage);
   if (demo) { renderDemoReports(); return; }
   const summary=data.smtp.configured ? 'Reports are sent from '+data.smtp.from+' ('+data.smtp.mode.toUpperCase()+').' :
@@ -126,17 +128,23 @@ function syncReportFields(resetDistribution = false) {
   const hostById=new Map((data.options.hosts??[]).map(host=>[host.id,host]));
   const os=vulnerability?'Linux':fields.kind.value==='winget'?'Windows':fields.os.value;
   const search=fields.hostSearch.value.trim().toLowerCase();
-  let selected=0;
+  let selected=0, matching=0, included=0;
   for (const label of dialog.querySelectorAll('[data-report-host]')) {
     const checkbox=label.querySelector('input');
     const host=hostById.get(checkbox.value);
     const matches=host && (!os || host.os===os) &&
-      ['site','env','group','distribution'].every(key=>!fields[key].value || host[key]===fields[key].value);
+      ['site','env','group','team','system','distribution'].every(key=>!fields[key].value || host[key]===fields[key].value);
     label.hidden=!checkbox.checked && (!matches || !host.name.toLowerCase().includes(search));
-    if (checkbox.checked) selected++;
+    if (matches) matching++;
+    if (checkbox.checked) {
+      selected++;
+      if (matches) included++;
+    }
+    label.querySelector('span').textContent=(host?.name??'Unavailable host ('+checkbox.value+')')+
+      (checkbox.checked && !matches?' · Excluded by current scope':'');
   }
   dialog.querySelector('#report-host-count').textContent=selected?
-    selected+' selected · report filters also apply':'All hosts matching the report filters';
+    included+' of '+selected+' selected hosts included':matching+' hosts in scope · Search only filters this list';
 
 }
 function selectedScope(form) {

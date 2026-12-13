@@ -1,3 +1,4 @@
+import {refreshed} from './workspace.js?v=2.0.141';
 import { timeZone } from '/workspace-timezone.js';
 import { isDemoMode } from './model.js';
 import { canRefreshInBackground, startAutoRefresh } from './auto-refresh.js';
@@ -18,7 +19,7 @@ const panel = (title,html)=>'<section class="panel space-top"><div class="panel-
 const empty = text=>'<p class="empty">'+escape(text)+'</p>';
 const endpoint = isDemoMode()?'/api/demo/vulnerabilities':'/api/schedule/vulnerabilities';
 let active = new URLSearchParams(location.search).get('host') ?? '';
-let search = '', severity = '', sequence = 0, busy = false, snapshot;
+let search = new URLSearchParams(location.search).get('q')||'', severity = '', sequence = 0, busy = false, snapshot;
 
 async function request(path, payload) {
   const response = await fetch(endpoint+path,payload?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}:undefined);
@@ -100,11 +101,16 @@ function render() {
     if(report?.reason) controls.append(document.createTextNode(report.reason));
     return;
   }
-  const list = snapshot.hosts.filter(row=>row.os!=='Windows').map(row=>'<tr><td><a class="text-btn" href="?host='+encodeURIComponent(row.id)+'">'+escape(row.name)+'</a>'+
+  const context=new URLSearchParams(location.search);
+  const dimensions=['team','system'];
+  const linux=snapshot.hosts.filter(row=>row.os!=='Windows');
+  const controls='<div class="filter-bar">'+dimensions.map(k=>'<select aria-label="'+k+'" data-linux="'+k+'"><option value="">All '+k+'s</option>'+
+    [...new Set(linux.map(h=>h[k]).filter(Boolean))].sort().map(v=>'<option '+(context.get(k)===v?'selected':'')+'>'+escape(v)+'</option>').join('')+'</select>').join('')+'</div>';
+  const list = linux.filter(row=>dimensions.every(k=>!context.get(k)||row[k]===context.get(k))).map(row=>'<tr><td><a class="text-btn" href="/?host='+encodeURIComponent(row.id)+'#hosts">'+escape(row.name)+'</a> <a class="button" href="?'+escape(new URLSearchParams({...Object.fromEntries(context),host:row.id,q:''}).toString())+'">Scan results</a>'+
     '<small>'+escape([row.site,row.env,row.group].filter(Boolean).join(' · '))+'</small></td><td>'+hostStatus(row)+'</td><td>'+resultStatus(row)+'</td><td>'+displayTime(row.received)+
     '</td><td>'+escape(row.status==='failed' || row.status==='unsupported' && !row.total ? '—' : row.total ?? '—')+(row.uniqueCves==null?'':'<small>'+escape(row.uniqueCves)+' unique CVEs</small>')+(row.runningCVEs==null?'':'<small>'+escape(row.runningCVEs)+' unique CVEs in running kernel</small>')+'</td><td>'+displayTime(row.next)+'</td></tr>').join('');
-  $('#scan-content').innerHTML = panel('Linux vulnerability scans',list ? table(['Host','Current request','Last result','Last scan','Findings','Next scheduled scan'],list) :
-    empty('No Linux hosts.'))+
+  $('#scan-content').innerHTML = panel('Linux vulnerability scans',controls+(list ? table(['Host','Current request','Last result','Last scan','Findings','Next scheduled scan'],list) :
+    empty('No matching Linux hosts.')))+
     (host ? panel(host.name,
       '<div class="filter-bar schedule-filters"><b>Current request</b>'+
         hostStatus(host)+(snapshot.canScan ?
@@ -154,6 +160,7 @@ async function load(background = false) {
     document.dispatchEvent(new Event('inventory-received'));
   }
   snapshot = data;
+    refreshed();
   if ($('#message').textContent==='Scan queued for the next idle agent poll.' &&
       !data.hosts.some(host=>host.id===active && (host.queued || host.running))) $('#message').textContent='';
   render();
@@ -176,9 +183,7 @@ async function configure(payload) {
   }
 }
 
-if (isDemoMode()) {
-  $('.context').innerHTML='<i></i>Demo mode';
-}
+
 {
   const refresh = ()=>load().catch(error=>{$('#message').textContent=error.message;});
   $('#refresh').addEventListener('click',refresh);
@@ -186,6 +191,11 @@ if (isDemoMode()) {
     if (event.target.id==='finding-search') {search=event.target.value;findings();}
   });
   $('#scan-content')?.addEventListener('change',event=>{
+    if(event.target.dataset.linux){
+      const params=new URLSearchParams(location.search);
+      params.set(event.target.dataset.linux,event.target.value);params.delete('host');params.delete('q');
+      location.assign('?'+params);return;
+    }
     if (event.target.id==='finding-scope') {scopeFilter=event.target.value;findings();}
     if (event.target.id==='finding-severity') {severity=event.target.value;findings();}
 

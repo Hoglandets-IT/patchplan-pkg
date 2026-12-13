@@ -1,3 +1,4 @@
+import {refreshed} from './workspace.js?v=2.0.141';
 import { timeZone } from '/workspace-timezone.js';
 import { canRefreshInBackground } from './auto-refresh.js';
 import { id, isDemoMode } from './model.js';
@@ -5,7 +6,7 @@ import { id, isDemoMode } from './model.js';
 const e = value => String(value ?? '').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const demo = isDemoMode();
 const channels = {linux:'Linux','windows-update':'Windows Update',winget:'WinGet'};
-const fields = [['os','Operating system'],['distribution','Distribution'],['host','Host'],['group','Host group'],['site','Site'],['env','Environment'],['channel','Agent channel']];
+const fields = [['os','Operating system'],['distribution','Distribution'],['host','Host'],['group','Host group'],['team','Team'],['system','System'],['site','Site'],['env','Environment'],['channel','Agent channel']];
 const format = new Intl.DateTimeFormat('en-GB',{dateStyle:'short',timeStyle:'short',timeZone});
 const display = value => e(value || '—');
 const options = rows => rows.map(([value,label])=>'<option value="'+e(value)+'">'+e(label)+'</option>').join('');
@@ -45,11 +46,14 @@ async function loadExceptions() {
     };
   } catch(error) {panel.textContent=error.message;}
 }
-const filter = {q:'',os:'',distribution:'',host:'',group:'',site:'',env:'',channel:'',security:'',state:'',sort:'package'};
+const filter = {q:'',os:'',distribution:'',host:'',team:'',system:'',group:'',site:'',env:'',channel:'',security:'',state:'offered',sort:'package'};
 const initial = new URLSearchParams(location.search);
+filter.security=initial.get('security')==='1'?'1':'';
 filter.q = initial.get('q') ?? '';
 filter.host = initial.get('target') ?? '';
 filter.channel = initial.get('channel') ?? '';
+const restored=history.state?.patches;
+if(restored){Object.assign(filter,restored.filter);page=restored.page;}
 let linkedPackage = initial.get('patch');
 const dialog = document.querySelector('#patch-dialog');
 const $ = selector => context.querySelector(selector);
@@ -83,6 +87,12 @@ export function showPatchManagement(container, hosts) {
     '<select aria-label="Sort patches" data-patch-filter="sort">'+options([['package','Sort by package'],['os','Operating system'],['host','First host'],['group','First host group'],['hosts','Most hosts'],['security','Security updates first'],['recent','Most recently reported']])+'</select>'+
     '<label class="check-inline"><input type="checkbox" data-patch-filter="security"> Security updates only</label></div></div>'+
     '<p class="scheduler-message inventory-notes" id="patch-list-status" role="status"></p><div id="patch-list-rows"></div></section>';
+  import('./saved.js').then(({saved})=>saved(container.querySelector('.schedule-filters'),'patches',()=>filter,values=>{
+    for(const key of Object.keys(filter))if(typeof values[key]==='string')filter[key]=values[key];
+    page=0;
+    linkedPackage=null;
+    showPatchManagement(container,hosts);
+  }));
   $('#patch-list-query').value=filter.q;
   container.querySelectorAll('[data-patch-filter]').forEach(control=>{
     if (control.type==='checkbox') control.checked=filter[control.dataset.patchFilter]==='1';
@@ -129,6 +139,7 @@ async function loadPatches(background = false) {
     if (attempt!==readCount || !rows.isConnected || background &&
         (targetSequence!==targetRead || !canRefreshInBackground())) return;
     page=data.page;
+    refreshed();history.replaceState({...history.state,patches:{filter,page}},'');
     active=data.rows;
     const max=Math.max(1,Math.ceil(data.total/40));
     message.textContent=data.total ? count(data.total)+' packages match the filters.' : '';
@@ -143,7 +154,7 @@ async function loadPatches(background = false) {
       button('Previous','page','value="'+(page-1)+'" '+(page<1?'disabled':''))+
       button('Next','page','value="'+(page+1)+'" '+(page+1>=max?'disabled':''))+'</div></div>' :
       '<div class="empty">'+(Object.entries(filter).some(([key,value])=>key!=='sort'&&value)?
-        (initial.has('advisory')?'No update currently offered for this package.':'No reported patches or version differences match the filters.'):'Host reports contain no offered patches or repository version differences.')+'</div>';
+        (initial.has('advisory')?'No update currently offered for this package.':filter.state==='offered'?'No reported updates match the filters. Select All patch statuses to include version differences.':'No reported patches or version differences match the filters.'):'Host reports contain no offered patches or repository version differences.')+'</div>';
     rows.inert=false;
     if (!background && linkedPackage) {
       const index = active.findIndex(patch=>patch.package===linkedPackage && patch.channel===filter.channel);
@@ -171,7 +182,7 @@ async function openTargets(patch, opener) {
     const canSchedule = hosts.some(host=>host.selectable);
     const lines=hosts.map(host=>'<tr><td><input type="checkbox" name="patch-host" value="'+e(host.host)+'" '+
       'aria-label="'+e('Select '+[host.name,host.site,host.env].filter(Boolean).join(' · '))+'" '+(host.selectable?'':'disabled')+'></td>'+
-      '<td><b>'+display(host.name)+'</b><small>'+e([host.os,host.site,host.env,host.group].filter(Boolean).join(' · '))+'</small></td>'+
+      '<td><a href="/?host='+encodeURIComponent(host.host)+'#hosts">'+display(host.name)+'</a><small>'+e([host.os,host.site,host.env,host.group].filter(Boolean).join(' · '))+'</small></td>'+
       '<td>'+display(host.installed)+'</td><td>'+display(host.version)+(host.source?'<small>'+display(host.source)+'</small>':'')+'</td>'+
       '<td>'+e(host.reason || (host.reboot?'May require a restart':''))+(host.category?'<small>'+display(host.category)+'</small>':'')+(host.candidate?'<small>APT candidate: '+display(host.candidate)+'</small>':'')+'</td></tr>').join('');
     dialog.innerHTML = '<form id="patch-job"><header class="dialog-head"><div><h2 id="patch-dialog-heading">'+display(patch.package)+'</h2><p>'+

@@ -1,3 +1,4 @@
+import {service} from './backup.mjs';
 import { timeZone } from './timezone.mjs';
 import { windowsInventory } from './windows-central.mjs';
 import { scanPackageEvidence } from './trivy-central.mjs';
@@ -87,13 +88,14 @@ async function scanNextTrivy(platform) {
 }
 
 const reporting = reports(db,schedule.reportInventory,process.env,Date.now,{requireTls:access.enterprise});
+const tasks=service(db,dataDirectory,schedule,reporting);
 const sendDueReports = () => reporting.tick().catch(error=>console.error('Reporting:',error.message));
 const clock = setInterval(() => {
   sendDueReports();
   for (const platform of ['linux','windows']) {
     scanNextTrivy(platform).catch(error=>console.error('Central scan:',error.message));
   }
-  try { schedule.tick(); }
+  try { schedule.tick(); tasks.tick(); }
   catch (error) { console.error('Scheduler:', error.message); }
 }, 10_000);
 clock.unref();
@@ -213,7 +215,7 @@ const server = createServer({ headersTimeout:15_000, requestTimeout:45_000, maxH
         'X-Content-Type-Options':'nosniff'}).end('export const timeZone = '+JSON.stringify(timeZone)+';');
     }
     if (url.pathname==='/api/security' && req.method==='GET') return respond(res,{version,mode:access.mode,
-      enterprise:access.enterprise,role:principal.role,agentOrigin:agentOrigin || (access.enterprise ? null : origin),
+      enterprise:access.enterprise,role:principal.role,userKey:principal.id,agentOrigin:agentOrigin || (access.enterprise ? null : origin),
       linuxBootstrapTicket:home?.bootstrapTicket(session)});
     if (home && url.pathname==='/api/schedule/linux-bootstrap-ticket' && req.method==='POST') {
       if (principal.role!=='admin' || req.headers.origin!==origin) return fail(res,403,'Request denied.');
@@ -299,8 +301,34 @@ const server = createServer({ headersTimeout:15_000, requestTimeout:45_000, maxH
       auditSubject=[payload.host,payload.channel,payload.id ?? payload.name,
         url.pathname==='/api/schedule/host-removal' && ['confirm-local-removal','force-removal'].includes(payload.action)?payload.action:null].filter(value=>typeof value==='string')
         .map(value=>value.replace(/[\x00-\x1f\x7f]/g,'').slice(0,160)).join(' / ');
+      if(url.pathname==='/api/schedule/findings'&&req.method==='GET'){
+        const term=(url.searchParams.get('q')||'').trim().slice(0,100).toUpperCase();
+        const severity=url.searchParams.get('severity')==='CRITICAL'?'CRITICAL':'';
+        const rows=db.prepare(`WITH findings AS (
+          SELECT s.host,h.value->>'name' hostname,f.value->>'id' cve,f.value->>'package' package,f.value->>'severity' severity,s.received
+          FROM rollout_workspace w,json_each(w.payload,'$.hosts') h JOIN trivy_scan s ON s.host=h.value->>'id',json_each(s.result,'$.findings') f
+          WHERE w.id=1 AND h.value->>'os'='Linux' AND (?='' OR f.value->>'severity'=?)
+          AND (?='' OR instr(upper(f.value->>'id'),?) OR instr(upper(f.value->>'package'),?)))
+          SELECT *,count(*) OVER() total FROM findings ORDER BY hostname,cve LIMIT 200`).all(severity,severity,term,term,term);
+        return respond(res,{rows,total:rows[0]?.total||0});
+      }
+      if(url.pathname==='/api/schedule/operations'){
+        const admin=principal?.role==='admin',ops=schedule.ops;
+        if(req.method==='POST'){
+          if(!admin)return fail(res,403,'Administrator access required.');
+          if(payload.backup===true)await tasks.run();
+          else ops.save(payload);
+        }else if(req.method!=='GET')return fail(res,405,'Method not allowed.');
+        const params=url.searchParams;
+        if(params.has('overdue'))return respond(res,{rows:ops.overdue()});
+        if(params.has('history'))return respond(res,{history:ops.history(params.get('host')||'',(params.get('q')||'').slice(0,160))});
+        const s=ops.settings();
+        return respond(res,{timeZone,version,mode:access.mode,autoUpdate:process.env.PATCHPLAN_AGENT_AUTO_UPDATE==='true',
+          smtp:admin?reporting.configured:undefined,health:ops.health(),restart:schedule.rebootRequiredHosts(),
+          policy:admin?s:{days:s.days,securityDays:s.securityDays},status:admin?tasks.status():null});
+      }
       const result = isReport ? await reporting.api(url.pathname,req.method,payload,url.searchParams) :
-        schedule.api(url.pathname,req.method,payload,req.headers.authorization,url.searchParams,fingerprint,origin.startsWith('https://'));
+        schedule.api(url.pathname,req.method,payload,req.headers.authorization,url.searchParams,fingerprint,origin.startsWith('https://'),principal);
       if (url.pathname==='/api/schedule/exceptions' && req.method==='GET') result.canManage=['operator','admin'].includes(principal?.role);
       if (url.pathname==='/api/schedule/vulnerabilities' && req.method==='GET') result.canScan = principal?.role==='operator' || principal?.role==='admin';
       if (url.pathname==='/api/schedule' && req.method==='GET') result.canSchedule = principal?.role==='operator' || principal?.role==='admin';
@@ -327,5 +355,5 @@ server.listen(3000, '0.0.0.0', () => {
   sendDueReports();
 });
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => { clearInterval(clock); const pending=reporting.stop(); server.close(async () => { try { await pending; } finally { db.close(); } }); });
+  process.once(signal, () => { clearInterval(clock); const pending=Promise.allSettled([reporting.stop(),tasks.stop()]); server.close(async () => { try { await pending; } finally { db.close(); } }); });
 }

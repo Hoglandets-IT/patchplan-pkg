@@ -1,15 +1,24 @@
 import {applicationKey} from './windows-central.mjs';
-import {distributionReport} from './inventory.mjs';
+import {distributionReport,inventoryMaxAge,inventoryChangingStates} from './inventory.mjs';
 
-export function packageInventory(db) {
+export function packageInventory(db, clock=Date.now) {
   db.function('application_identity',{deterministic:true},(publisher,name,installed)=>
     applicationKey({publisher,name,installed}));
   const hosts=db.prepare(`WITH h AS (
     SELECT value->>'id' host,value->>'name' name,value->>'os' os,value->>'site' site,
-      value->>'env' env,value->>'group' AS "group" FROM rollout_workspace,json_each(payload,'$.hosts')
+      value->>'env' env,value->>'team' team,value->>'system' AS system,value->>'group' AS "group" FROM rollout_workspace,json_each(payload,'$.hosts')
     WHERE rollout_workspace.id=1 AND value->>'os' IN ('Windows','Linux')
       AND NOT EXISTS (SELECT 1 FROM host_removal WHERE host=value->>'id'))
     SELECT h.*,host_distribution(os,(${distributionReport})) distribution FROM h ORDER BY name,host`);
+  const coverage=db.prepare(`SELECT h.value->>'host' host,h.value->>'os' os,
+      coalesce(i.payload->>'$.installedPackages.state',i.payload->>'$.repoPackages.state') package_state,
+      EXISTS(SELECT 1 FROM schedule_result q WHERE q.host=i.host AND q.channel=i.channel
+        AND q.finished>i.received AND q.state IN (${inventoryChangingStates})) needs_scan,
+      i.scan_error_at, i.received, i.update_state, i.payload->>'$.truncated' truncated,
+      w.result->>'status' app_state,coalesce(w.result->>'inventoryReceived',w.received) app_time
+    FROM json_each(?) h LEFT JOIN runner_inventory i ON i.host=h.value->>'host'
+      AND i.channel=CASE h.value->>'os' WHEN 'Linux' THEN 'linux' ELSE 'windows-update' END
+    LEFT JOIN trivy_scan w ON w.host=h.value->>'host' AND w.result->>'platform'='windows'`);
   const page=db.prepare(`WITH selected AS (
       SELECT value->>'host' host,value->>'os' os,value->>'name' hostname FROM json_each(:hosts)
     ), linux AS (
@@ -60,14 +69,46 @@ export function packageInventory(db) {
       AND (:q='' OR instr(lower(name),:q) OR instr(lower(publisher),:q) OR instr(lower(installed),:q) OR instr(lower(latest),:q)
         OR instr(lower(hostname),:q))
     ORDER BY name COLLATE NOCASE,hostname COLLATE NOCASE,host,scope,publisher,installed,latest LIMIT :limit OFFSET :offset`);
+  const cache=new Map();
+  // Inventory writes invalidate cached pages, unrelated heartbeats do not.
+  db.exec('CREATE TEMP TABLE IF NOT EXISTS package_generation(n INTEGER); INSERT INTO package_generation SELECT 0 WHERE NOT EXISTS(SELECT 1 FROM package_generation);');
+  for(const [table,fields] of [['runner_inventory','host,channel,received,payload'],['trivy_scan','host,received,result']]){
+    for(const action of ['INSERT','DELETE','UPDATE OF '+fields]){
+      db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS invalidate_${table}_${action.split(' ')[0]} AFTER ${action} ON main.${table}
+        BEGIN UPDATE package_generation SET n=n+1; END;`);
+    }
+  }
+  const version=db.prepare('SELECT n FROM package_generation');
+  let generation;
   return (params,limit=50,hostIds=null)=>{
     const all=hosts.all();
     const allowed=hostIds && new Set(hostIds);
-    const selected=all.filter(h=>(!allowed || allowed.has(h.host)) && ['os','distribution','host','site','env','group'].every(k=>!params.get(k)||params.get(k)===h[k]));
+    const selected=all.filter(h=>(!allowed || allowed.has(h.host)) && ['os','distribution','host','site','env','group','team','system'].every(k=>!params.get(k)||params.get(k)===h[k]));
     const number=Math.min(100000,Math.max(0,parseInt(params.get('page'),10)||0));
-    const rows=page.all({hosts:JSON.stringify(selected),scope:params.get('scope')||'',
+    const scope=params.get('scope')||'';
+    const selection=JSON.stringify(selected.map(({host,os,name})=>({host,os,name})));
+    const cutoff=clock()-inventoryMaxAge;
+    const incomplete=coverage.all(selection).filter(row=>{
+      if (scope==='linux' && row.os!=='Linux' || ['machine','windows-update'].includes(scope) && row.os!=='Windows') return false;
+      const packages=scope!=='machine' && (row.needs_scan || row.package_state!=='ok' || row.scan_error_at!=null ||
+        row.update_state!=='ok' || row.truncated || !row.received || row.received<cutoff);
+      const apps=row.os==='Windows' && scope!=='windows-update' && (row.app_state!=='completed' || !row.app_time);
+      return packages || apps;
+    }).length;
+    const args={hosts:selection,scope,
       state:params.get('state')||'',security:Number(params.get('security')==='1'),identity:params.get('identity')||'',
-      q:(params.get('q')||'').trim().toLowerCase().slice(0,160),limit:limit+1,offset:number*limit});
-    return {hosts:all,rows:rows.slice(0,limit),total:rows[0]?.match_count??0,more:rows.length>limit,page:number};
+      q:(params.get('q')||'').trim().toLowerCase().slice(0,160),limit:limit+1,offset:number*limit};
+    const current=version.get().n;
+    if(current!==generation){cache.clear();generation=current;}
+    const key=JSON.stringify(args);
+    let rows=cache.get(key);
+    if(!rows){
+      rows=page.all(args);
+      if(limit<=100 && key.length<500000){
+        if(cache.size>=8) cache.delete(cache.keys().next().value);
+        cache.set(key,rows);
+      }
+    }
+    return {hosts:all,incomplete,rows:rows.slice(0,limit),total:rows[0]?.match_count??0,more:rows.length>limit,page:number};
   };
 }

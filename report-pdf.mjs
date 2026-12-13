@@ -10,7 +10,7 @@ const pale = rgb(.93,.96,.96);
 
 const dateFormat = new Intl.DateTimeFormat('en-GB',{ dateStyle:'medium',timeStyle:'short',timeZone });
 const stamp = value => value ? dateFormat.format(value) : 'Unavailable';
-const scopeLabel = { os:'OS',site:'Site',env:'Environment',group:'Host group',distribution:'Distribution' };
+const scopeLabel = { os:'OS',site:'Site',env:'Environment',group:'Host group',team:'Team',system:'System',distribution:'Distribution' };
 const channelLabel = { linux:'Linux packages','windows-update':'Windows Update',winget:'WinGet',reboot:'Restart' };
 const outcomeLabel = {failed:'Failed',action:'Action required',unknown:'Verification pending',missed:'Missed start window'};
 
@@ -88,6 +88,9 @@ export async function makeReportPdf(definition, inventory, packages, failures, d
     line('Selected hosts in scope: '+inventory.details.length+' of '+definition.scope.hosts.length,{color:slate});
   }
   if (definition.kind==='package-inventory') {
+    line('Hosts in scope: '+inventory.details.length+'  |  Inventory rows: '+packages.total);
+    if (packages.incomplete) line('Inventory missing, incomplete or stale on '+packages.incomplete+' host(s). Results may omit installations.',{font:bold});
+    if (packages.total>packages.rows.length) line('Preview limited to '+packages.rows.length+' rows. Narrow the report scope for more detail.',{font:bold});
     table('Reported package inventory',[['Host',86],['Package / update',158],['Installed / KB',87],['Candidate / latest',87],['Reported',89]],
       packages.rows.map(row=>[row.hostname,row.name,row.installed,row.latest,stamp(row.received)]),packages.total);
   } else if (vulnerability) {
