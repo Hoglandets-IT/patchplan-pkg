@@ -1,8 +1,8 @@
 import { timeZone } from '/workspace-timezone.js';
 import { canRefreshInBackground, startAutoRefresh } from './auto-refresh.js';
-import { jobStatus, oses, states, agents, errors, guide, empty, keyFor, id, agentStatus, nextStep, outcome, runnerContact, guideTaskKey, importCsv, csvCell, example, normalizeWorkspace, isDemoMode } from './model.js?v=2.0.141';
+import { jobStatus, oses, states, agents, errors, guide, empty, keyFor, id, agentStatus, nextStep, outcome, runnerContact, guideTaskKey, importCsv, csvCell, example, normalizeWorkspace, isDemoMode } from './model.js?v=2.0.142';
 
-import {icon,renderNavigation,views} from './navigation.js?v=2.0.141';
+import {icon,renderNavigation,views} from './navigation.js?v=2.0.142';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const $ = selector => document.querySelector(selector);
 const dateFormat = new Intl.DateTimeFormat('en-GB', { dateStyle:'short', timeStyle:'short', timeZone });
@@ -21,7 +21,7 @@ const tones = {
 };
 const tag = (label, tone = tones[label] ?? 'neutral') => '<span class="tag '+tone+'"><i></i>'+esc(label)+'</span>';
 const btn = (label, action, glyph, kind = '') => '<button type="button" class="button '+kind+'" data-action="'+action+'">'+(glyph ? icon(glyph,17) : '')+esc(label)+'</button>';
-import {operationsTabs,refreshed} from './workspace.js?v=2.0.141';
+import {operationsTabs,refreshed} from './workspace.js?v=2.0.142';
 const currentRoute = () => {
   const route = location.hash.slice(1);
   return route === 'issues' ? 'agents' : views.has(route) ? route : 'overview';
@@ -289,7 +289,7 @@ const displayedOsVersion = host => reportedOsVersion(host) || host.osVersion;
 function getHosts() {
   const d = data(), query = searchQuery.trim().toLocaleLowerCase('en');
   return d.hosts.filter(h => {
-    return (!query || [h.name,h.os,displayedOsVersion(h),h.site,h.env,h.group,h.team,h.system].some(value=>String(value??'').toLocaleLowerCase('en').includes(query))) &&
+    return (!filters.host||filters.host===h.id)&&(!query || [h.name,h.os,displayedOsVersion(h),h.site,h.env,h.group,h.team,h.system].some(value=>String(value??'').toLocaleLowerCase('en').includes(query))) &&
       (!filters.os || h.os===filters.os) && (!filters.site||h.site===filters.site) && (!filters.env||h.env===filters.env) &&
       (!filters.team||h.team===filters.team) && (!filters.system||h.system===filters.system) && (!filters.group||h.group===filters.group) && (!filters.agent||contact(h).status===filters.agent) &&
       (!filters.channel || (agentContacts?.get(h.id) ?? []).some(runner=>filters.channel==='trivy'?runner.trivyAvailable:runner.channel===filters.channel)) &&
@@ -300,7 +300,7 @@ function getHosts() {
 function filterBar(items) {
   const fields = [['Operating system','os',oses],['Site','site',values(items,'site')],['Environment','env',values(items,'env')],['Host group','group',values(items,'group')],
     ['Team','team',values(items,'team')],['System','system',values(items,'system')],
-    ...(view === 'agents' ? [['Agent status','agent',agentViewStates],['Channel','channel',Object.entries(channelName).map(([id,label])=>[label,id])]] : [['Error type','errorType',errors],['Rollout status','state',demo?states:[...states,'Awaiting first contact','Awaiting inventory','Maintenance in progress','Restart required','Verification pending','Removal pending','Unknown']]])];
+    ...(view === 'agents' ? [['All hosts','host',items.map(h=>[h.name,h.id])],['Agent status','agent',agentViewStates],['Channel','channel',Object.entries(channelName).map(([id,label])=>[label,id])]] : [['Error type','errorType',errors],['Rollout status','state',demo?states:[...states,'Awaiting first contact','Awaiting inventory','Maintenance in progress','Restart required','Verification pending','Removal pending','Unknown']]])];
   return savedControls()+'<div class="filter-bar"><label class="search">'+icon('search',17)+'<input type="search" id="host-search" placeholder="Search hosts…" aria-label="Search hosts" value="'+esc(searchQuery)+'"></label>'+
     '<div class="filter-controls">'+fields.map(([label,k,options])=>select('filter-'+k,[[label,''],...options],filters[k]??'','data-filter="'+k+'" aria-label="'+label+'"')).join('')+'</div>'+
     '<div class="filter-end">'+(view === 'hosts' ? select('group-by',[['Group by',''],['Operating system','os'],['Environment','env'],['Site','site'],['Host group','group'],['Team','team'],['System','system']],groupBy,'id="group-by" aria-label="Group hosts"'):'')+
@@ -426,7 +426,7 @@ function agentRow(host) {
   return '<tr><td><button type="button" class="text-btn" data-action="agent-host:'+esc(host.id)+'"><b>'+
     esc(host.name)+'</b></button><small>'+esc(host.os+' · '+host.site)+'</small></td><td>'+
     tag(summary.status)+'</td><td>'+primaryChannel+'</td><td>'+(secondaryChannel || scanner || '—')+'</td><td>'+
-    (admin?'<button type="button" class="button" data-action="agent-token:'+esc(host.id)+'">Manage token</button>':'')+'</td></tr>';
+    btn('Agent logs','agent-logs:'+host.id,'history')+(admin?'<button type="button" class="button" data-action="agent-token:'+esc(host.id)+'">Manage token</button>':'')+'</td></tr>';
 }
 
 function queueAllAgentUpdates() {
@@ -539,7 +539,7 @@ function guideView() {
 
 function manualRolloutRecords() {
   const d = data();
-  return '<div class="guide-grid space-top">'+guide.map(({title,icon:glyph,note,tasks},i)=>{
+  return '<div class="form-grid space-top">'+field('Host',select('manual-host',[['Select a host',''],...d.hosts.map(h=>[h.name,h.id])],'','id="manual-host"'))+btn('Open record','manual-record','clipboard')+'</div><div class="guide-grid space-top">'+guide.map(({title,icon:glyph,note,tasks},i)=>{
       const count = tasks.filter((_,j)=>d.guide.includes(guideTaskKey(i,j))).length;
       return '<section class="panel guide-panel" id="phase-'+i+'"><div class="guide-title"><span class="metric-icon '+(count===tasks.length?'green':'blue')+'">'+icon(glyph,22)+'</span><div><h2>'+title+'</h2><p>'+note+'</p></div></div>'+
         '<div class="checklist">'+tasks.map((task,j)=>'<label><input type="checkbox" data-task="'+guideTaskKey(i,j)+'" '+(d.guide.includes(guideTaskKey(i,j))?'checked':'')+'><span>'+esc(task)+'</span></label>').join('')+'</div>'+
@@ -655,69 +655,20 @@ function forceRemovalForm(host) {
     });
 }
 
-function mountHostActivityTabs(form, host) {
-  const body=form.querySelector('.dialog-body');
-  const inventory=document.createElement('section');
-  inventory.id='host-panel-inventory';
-  const formError=body.querySelector('#form-error');
-  while (body.firstChild!==formError) inventory.append(body.firstChild);
-  body.prepend(inventory);
-
-  const tabs=document.createElement('nav');
-  tabs.className='host-card-tabs';
-  tabs.setAttribute('aria-label','Host card sections');
-  body.prepend(tabs);
-  const views=[['summary','Overview'],['inventory','Properties'],['offers','Updates'],['packages','Installed packages'],['maintenance','Maintenance'],['events','Agent logs']];
-  const panels=new Map([['inventory',inventory]]);
-  for (const [key,label] of views) {
-    if (key!=='inventory') {
-      const panel=document.createElement('section');
-      panel.id='host-panel-'+key;
-      panel.hidden=true;
-      body.insertBefore(panel,formError);
-      panels.set(key,panel);
-    }
-    const button=document.createElement('button');
-    button.type='button';
-    button.className='button';
-    button.dataset.hostActivityTab=key;
-    button.setAttribute('aria-controls',panels.get(key).id);
-    button.setAttribute('aria-pressed',String(key==='inventory'));
-    button.textContent=label;
-    tabs.append(button);
-  }
-
-  const id=encodeURIComponent(host.id);
-  const link=(href,label)=>'<a class="button" href="'+href+'">'+label+'</a>';
-  async function get(path){
-    const res=await fetch('/api/schedule'+(path?'/'+path:''));
-    if(!res.ok)throw Error('Host information unavailable');
-    return res.json();
-  }
-  async function content(key){
-    if(key==='events')return renderActivity(key,await get('host-activity?host='+id));
-    if(key==='maintenance'){
-      const [activity,schedule]=await Promise.all([get('host-activity?host='+id),get('').catch(()=>null)]);
-      const plans=schedule?.plans.filter(p=>p.targetIds?.includes(host.id)&&!p.cancelled&&(p.next_due||p.running||p.waiting));
-      return '<h3>Scheduled maintenance</h3>'+(plans?.map(p=>'<p>'+esc(p.name)+' · '+fmt(p.next_due)+'</p>').join('')||(plans?'No active schedules in recent plans.':'Schedule unavailable.'))+
-        link('/schedules','Scheduling and run history')+'<h3>Latest installation</h3>'+renderActivity('installation',activity)+'<h3>Latest reboot</h3>'+renderActivity('reboot',activity);
-    }
-    if(key==='packages'){
-      const v=await get('package-inventory?host='+id);
-      return '<p>'+esc(v.total)+' inventory matches · First 50 shown'+(v.incomplete?' · Incomplete inventory':'')+'</p>'+
-        link('/package-inventory?host='+id,'Search all packages')+link('/patches?host='+id,'Repositories and sources')+
-        '<ul>'+v.rows.map(r=>'<li>'+esc(r.name)+' · '+esc(r.installed)+'</li>').join('')+'</ul>';
-    }
-    const v=await get('inventory?host='+id);
-    const system=v.snapshots.find(s=>s.system?.os)?.system||{};
-    const channels=v.channels.map(c=>'<p>'+esc(channelName[c.id]||c.id)+' · '+(c.current?'Current':'Needs verification')+' · '+esc(c.offers)+' offers · '+fmt(c.lastScan)+'</p>').join('')||'<p>No registered channels</p>';
-    if(key==='offers')return channels+link('/patches?target='+id,'Review reported patches')+link('/patches?host='+id,'Install updates')+
-      v.snapshots.map(s=>'<h3>'+esc(channelName[s.channel]||s.channel)+'</h3><ul>'+(s.updates||[]).map(u=>'<li>'+esc(u.name||u.id)+' · '+esc(u.candidate)+'</li>').join('')+'</ul>').join('');
-    return '<h3>'+esc(system.os||host.os)+' '+esc(system.version)+'</h3><p>'+esc([host.team,host.system,host.group,host.site,host.env].filter(Boolean).join(' · '))+'</p>'+
-      '<p>IP · '+esc(system.ips?.join(', ')||'—')+'</p><p>Last boot · '+fmt(system.boot)+' · Uptime at report · '+(system.boot?Math.max(0,Math.floor((v.snapshots.find(s=>s.system===system).received-system.boot)/3600000))+' h':'—')+'</p>'+
-      '<p>'+tag(rolloutFor(host).state)+(v.rebootRequired?' '+tag('Restart required','amber'):'')+'</p>'+channels+
-      (v.canRequestScan?btn('Queue inventory scan','inventory-scan:'+host.id,'history'):'')+link('/patches?host='+id,'Maintenance actions');
-  }
+async function hostRead(path,id){
+  const res=await fetch((demo?'/api/demo/':'/api/schedule/')+path+'?host='+encodeURIComponent(id));
+  if(!res.ok)throw Error('Host information unavailable');
+  return res.json();
+}
+async function agentLogs(host){
+  showDialog(host.name,'Agent logs and latest maintenance results.','<section id="activity-log">Loading…</section>','',null);
+  dialog.querySelector('footer [data-action=close]').textContent='Close';
+  const panel=$('#activity-log');
+  try{
+    const v=await hostRead('host-activity',host.id);
+    panel.innerHTML=renderActivity('events',v)+['installation','reboot'].map(k=>'<details><summary>Latest '+k+'</summary>'+renderActivity(k,v)+'</details>').join('');
+  }catch(error){panel.textContent=error.message;}
+}
   function renderActivity(key, data) {
     if (key==='events') {
       const events=[...data.events];
@@ -747,6 +698,95 @@ function mountHostActivityTabs(form, host) {
       (report.reboot ? '<p>Agent reported that a restart is required.</p>' : '');
   }
 
+
+function manualRecord(h){
+  const editable=demo||securityInfo?.role==='admin';
+  showDialog(h.name,'Manual rollout record. Automatic checks remain independent.',
+    '<div class="form-grid">'+field('Recorded rollout status',select('state',states,h.state))+
+    field('Verification time',input('verified',localTime(h.verified),'type="datetime-local"'))+
+    field('Verification evidence',area('evidence',h.evidence,'maxlength="2000"'),true)+
+    field('Error type',select('errorType',[['None recorded',''],...errors],h.errorType))+
+    field('Next action',input('next',h.next,'maxlength="200"'))+
+    field('Error message',area('error',h.error,'maxlength="4000"'),true)+'</div>',
+    editable?'Save record':'',async form=>{
+      const patch=Object.fromEntries(['state','evidence','errorType','next','error'].map(k=>[k,get(form,k)]));
+      patch.verified=get(form,'verified')===localTime(h.verified)?h.verified||'':readTime(get(form,'verified'));
+      if(patch.verified||patch.state==='Verified')validateTime(patch.verified,'The verification time');
+      if(patch.state==='Verified'&&!patch.evidence)throw Error('Enter verification evidence.');
+      if(patch.state==='Failed'&&(!patch.errorType||!patch.error))throw Error('Enter an error type and message.');
+      await commit(d=>Object.assign(d.hosts.find(x=>x.id===h.id),patch),{title:'Manual rollout record updated',detail:h.name+' · '+patch.state});
+      return 'Manual record saved.';
+    });
+  if(!editable)for(const c of dialog.querySelectorAll('input,select,textarea'))c.disabled=true;
+}
+function mountHostActivityTabs(form, host) {
+  const body=form.querySelector('.dialog-body');
+  const inventory=document.createElement('section');
+  inventory.id='host-panel-inventory';
+  const formError=body.querySelector('#form-error');
+  while (body.firstChild!==formError) inventory.append(body.firstChild);
+  body.prepend(inventory);
+
+  const tabs=document.createElement('nav');
+  tabs.className='host-card-tabs';
+  tabs.setAttribute('aria-label','Host card sections');
+  body.prepend(tabs);
+  const views=[['summary','Overview'],['inventory','Properties']];
+  const panels=new Map([['inventory',inventory]]);
+  for (const [key,label] of views) {
+    if (key!=='inventory') {
+      const panel=document.createElement('section');
+      panel.id='host-panel-'+key;
+      panel.hidden=true;
+      body.insertBefore(panel,formError);
+      panels.set(key,panel);
+    }
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='button';
+    button.dataset.hostActivityTab=key;
+    button.setAttribute('aria-controls',panels.get(key).id);
+    button.setAttribute('aria-pressed',String(key==='inventory'));
+    button.textContent=label;
+    tabs.append(button);
+  }
+
+  const id=encodeURIComponent(host.id);
+  const link=(href,label)=>'<a class="button" href="'+href+'">'+label+'</a>';
+  const links=(!demo||sampleHostIds.has(host.id))?[
+    link('/patches?target='+id,'View patches'),
+    link('/package-inventory?host='+id,'Installed packages'),
+    link('/schedules?host='+id,'Schedules &amp; history'),
+    link('/?host='+id+'#agents','Agent details &amp; logs'),
+    demo?'':link('/operations?host='+id,'Operations'),
+    host.os==='Linux'?link('/vulnerabilities?host='+id,'Vulnerabilities'):'',
+  ].join(''):'';
+  const canAct=!demo&&['admin','operator'].includes(securityInfo?.role);
+  function overview(v){
+    const report=v.report||rolloutFor(host);
+    const system=v.system||{}, job=v.installation;
+    const details=[['Operating system',displayedOsVersion(host)||system.os||host.os],
+      ['IP address',system.ips?.join(', ')],['Site',host.site],['Environment',host.env],
+      ['Host group',host.group],['Team',host.team],['System',host.system],
+      ['Last boot',system.boot?fmt(system.boot):''],
+      ['Uptime at report',system.boot&&v.received>=system.boot?Math.floor((v.received-system.boot)/3600000)+' h '+Math.floor((v.received-system.boot)/60000)%60+' min':''],
+      ['Last installation',job?jobStatus(job.state)[0]+' · '+fmt(job.finished):'']];
+    const notice=report.state==='Verified'?'':[report.error||report.reason,report.nextAction].filter(Boolean).join(' · ');
+    const rows=(v.channels||[]).map(c=>{
+      const status=c.registered?runnerContact([{last_seen:c.lastSeen}],data().threshold).status:'Missing agent';
+      return '<tr><td>'+esc(channelName[c.id]||c.id)+'</td><td>'+tag(c.registered&&!c.lastSeen?'Awaiting first contact':status)+'</td><td>'+esc(c.status)+'<small>'+fmt(c.received)+'</small></td><td>'+esc(c.offers??'—')+'</td></tr>';
+    }).join('');
+    return '<div class="actions">'+(demo&&!v.report?tag('Sample host'):tag(report.state))+(v.rebootRequired&&report.state!=='Restart required'?tag('Restart required','amber'):'')+'</div>'+
+      (notice?'<p class="card-notice">'+esc(notice)+'</p>':'')+
+      '<dl class="card-facts">'+details.filter(([,v])=>v).map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
+      (rows?'<h3>Agent &amp; patch status</h3><div class="table-wrap"><table><thead><tr><th>Channel</th><th>Contact</th><th>Inventory</th><th>Updates</th></tr></thead><tbody>'+rows+'</tbody></table></div>':v.loading?'<p>Loading agent status…</p>':'<p>Agent details unavailable.</p>')+
+      '<h3>Quick actions</h3><div class="card-links">'+links+
+      (canAct&&v.channels?.some(c=>c.registered)?btn('Queue inventory scan','inventory-scan:'+host.id,'history'):'')+
+      (canAct&&v.rebootRequired?link('/schedules?reboot='+id,'Restart host'):'')+'</div>';
+  }
+  form.addEventListener('click',event=>{
+    if(!event.ctrlKey&&!event.metaKey&&event.target.closest('.card-links a'))history.replaceState({...history.state,selection:{filters,hostPage,groupBy,searchQuery,historyPage},card:host.id,scroll:window.scrollY,cardScroll:body.scrollTop},'');
+  });
   let selected='inventory';
   let request=0;
   tabs.addEventListener('click',async event=>{
@@ -761,14 +801,14 @@ function mountHostActivityTabs(form, host) {
     for (const control of form.querySelectorAll('footer .host-footer-actions, footer button[type="submit"]')) {
       control.hidden=selected!=='inventory';
     }
+    form.querySelector('footer [data-action=close]').textContent=selected==='inventory'?'Cancel':'Close';
     if (selected==='inventory') return;
     const panel=panels.get(selected);
-    panel.textContent='Loading…';
-    try {
-      const html=await content(selected);
-      if (generation===request && panel.isConnected) panel.innerHTML=html;
-    } catch (error) {
-      if (generation===request && panel.isConnected) panel.textContent=error.message;
+    panel.innerHTML=overview({loading:true});
+    const result=await hostRead('host-summary',host.id).catch(()=>({}));
+    if(generation===request&&panel.isConnected){
+      panel.innerHTML=overview(result);
+      if(history.state?.card===host.id)body.scrollTop=history.state.cardScroll||0;
     }
   });
   tabs.firstElementChild.click();
@@ -783,9 +823,9 @@ function mountHostActivityTabs(form, host) {
 function hostForm(h) {
   if (h && removalStatus(h)) return hostRemovalForm(h);
   const item = h ?? {os:'Linux',state:'Planned',agent:'Unknown'};
-  const automatic = h && !demo ? rolloutFor(h) : null;
+
   const reportedVersion = h ? reportedOsVersion(h) : '';
-  showDialog(h?h.name:'Add host', h?'Edit inventory and record checks. Times use your device time zone.':'Enter host, environment and agent details.',
+  showDialog(h?h.name:'Add host', h?'Host details and maintenance shortcuts.':'Enter host, environment and agent details.',
     '<section data-alpine-prerequisites class="agent-install-section" hidden><h3>Alpine prerequisites</h3>'+
     alpinePrerequisites()+'<p>After saving, create the Linux credential in Agent status and run the installation command as root.</p></section>'+
     '<div class="form-grid">'+
@@ -797,44 +837,24 @@ function hostForm(h) {
     field('Environment',input('env',item.env,'required maxlength="100"'))+
     assignmentField('group','Host group',item.group,true)+
     assignmentField('team','Team',item.team)+assignmentField('system','System',item.system)+
-    field(demo?'Rollout status':'Recorded rollout status',automatic?
-      input('state',automatic.state,'readonly title="'+esc(automatic.reason)+'"'):select('state',states,item.state))+
-    (demo ? field('Agent status',select('agent',agents,item.agent))+
-      field('Last observed agent report',input('report',localTime(item.report),'type="datetime-local"')) : '')+
-    field(demo?'Verified at':'Verification time',input('verified',localTime(automatic ? automatic.verified : item.verified),'type="datetime-local"'+(automatic?' readonly':'')))+
-    field('Verification evidence',area('evidence',automatic ? (automatic.inventoryEvidence ?? []).map(item=>(channelName[item.channel] ?? item.channel)+' · '+
-      (item.received?(item.current?'Current inventory':'Previous inventory')+' · '+fmt(item.received):'No inventory received')).join('\n') : item.evidence,(automatic?'readonly ':'')+'maxlength="2000" placeholder="For example, a log, agent report or completed check"'),true)+
-    field('Error type',select('errorType',[['None recorded',''],...errors],item.errorType))+
-    field('Next action',input('next',automatic?.nextAction || item.next,'maxlength="200"'+(automatic?' readonly':'')))+
-    field('Error message',area('error',automatic ? (automatic.error || (automatic.state==='Verified'?'No issues reported':'Current evidence is unavailable.')) : item.error,(automatic?'readonly ':'')+'maxlength="4000"'),true)+
     field('Note',area('note',item.note,'maxlength="2000"'),true)+'</div>',
-    'Save host', async form=>{
-      const record = {id:h?.id??id()};
-      for (const key of ['name','os','osVersion','site','env','group','team','system','state','evidence','errorType','next','error','note']) record[key]=get(form,key);
+    h?'Save changes':'Save host', async form=>{
+      const record = {agent:'Unknown',report:'',verified:'',evidence:'',errorType:'',next:'',error:'',...item,id:h?.id??id()};
+      for (const key of ['name','os','osVersion','site','env','group','team','system','note']) record[key]=get(form,key);
       if (reportedVersion && record.os===item.os) record.osVersion = item.osVersion ?? '';
       if (['name','site','env','group'].some(k=>!record[k])) throw new Error('Enter a hostname, site, environment and host group.');
-      record.agent = demo ? get(form,'agent') : item.agent ?? 'Unknown';
-      record.report = demo && get(form,'report')!==localTime(item.report) ? readTime(get(form,'report')) : item.report ?? '';
-      record.verified = get(form,'verified')===localTime(item.verified) ? item.verified ?? '' : readTime(get(form,'verified'));
-      if (demo && (record.agent==='Reporting' || record.report)) validateTime(record.report,'The agent report time');
-      if (automatic) Object.assign(record,{state:item.state, verified:item.verified ?? '', evidence:item.evidence ?? '',error:item.error ?? '',next:item.next ?? ''});
-      if (!automatic && (record.verified || record.state==='Verified')) validateTime(record.verified,'The verification time');
-      if (!automatic && record.state==='Verified' && !record.evidence) throw new Error('Enter evidence before marking the host as verified.');
-      if (!automatic && record.state==='Failed' && (!record.errorType || !record.error)) throw new Error('Enter an error type and message.');
       await commit(d=>{
         if (d.hosts.some(other=>other.id!==record.id&&keyFor(other)===keyFor(record))) throw new Error('A host with the same name, site and environment already exists.');
         if (h) d.hosts[d.hosts.findIndex(row=>row.id===h.id)] = record;
         else d.hosts.push(record);
       },{title:h?'Host updated':'Host added',detail:(h&&h.name!==record.name?h.name+' → ':'')+record.name+' · '+record.state+(record.errorType?' · '+record.errorType:'')});
       return !h && !demo && isAlpineHost(record.os,record.osVersion) ? {alpineHost:record.id} : 'Host saved.';
-    }, h?'<div class="host-footer-actions">'+hostDeleteControl(h)+
-      (!demo && ['admin','operator'].includes(securityInfo?.role)?btn('Queue inventory scan','inventory-scan:'+h.id,'history'):'')+
-      (!demo && h.os==='Windows'?'<a class="button" href="/package-inventory?host='+encodeURIComponent(h.id)+'">Installed applications</a>':'')+
-      ((!demo || sampleHostIds.has(h.id))?'<a class="button" href="/patches?host='+encodeURIComponent(h.id)+'">Open patch management</a>':'')+
-      (!demo && ['admin','operator'].includes(securityInfo?.role) && rebootRequired.has(h.id)?
-        '<a class="button reboot-warning" href="/schedules?reboot='+encodeURIComponent(h.id)+'">Restart host</a>':'')+'</div>':'');
+    }, h?'<div class="host-footer-actions">'+hostDeleteControl(h)+'</div>':'');
   const form = $('#edit-form');
-  if (h && !demo) mountHostActivityTabs(form,h);
+  if (h) mountHostActivityTabs(form,h);
+  if(h&&!demo&&securityInfo?.role!=='admin'){
+    for(const c of form.querySelectorAll('#host-panel-inventory input,#host-panel-inventory select,#host-panel-inventory textarea,button[type=submit]'))c.disabled=true;
+  }
   if (reportedVersion) {
     const version = form.elements.osVersion;
     const source = form.querySelector('[data-os-version-source]');
@@ -966,10 +986,12 @@ document.addEventListener('click', event => {
     'refresh-contacts':()=>updateContacts(),
     'refresh-rollout':()=>refreshRolloutView(),
     'refresh-dashboard':()=>refreshDashboard(),
-    'clear-filters':()=>{filters={};searchQuery='';hostPage=1;render();},
+    'clear-filters':()=>{if(view==='agents')history.replaceState(history.state,'','/#agents');filters={};searchQuery='';hostPage=1;render();},
     'agent-filter':()=>go('agents',{agent:agentViewStates[Number(a)]}),
     'host-page':()=>{hostPage=Number(a);updateHostResults();},
     'history-page':()=>{historyPage=Number(a);render();},
+    'manual-record':()=>{const h=d.hosts.find(x=>x.id===$('#manual-host').value);if(h)manualRecord(h);else notify('Select a host.');},
+    'agent-logs':()=>agentLogs(d.hosts.find(x=>x.id===a)),
     'agent-host':()=>{
       const host=d.hosts.find(item=>item.id===a);
       if (!host) return;
@@ -1146,7 +1168,7 @@ dialog.addEventListener('submit',async event=>{
   } finally { submit.disabled=false; }
 });
 dialog.addEventListener('cancel',event=>{if(busy) event.preventDefault();});
-dialog.addEventListener('close',()=>{if(returnFocus?.isConnected)returnFocus.focus();else $('#content').focus({preventScroll:true});});
+dialog.addEventListener('close',()=>{if(history.state?.card)history.replaceState({...history.state,card:null},'');if(returnFocus?.isConnected)returnFocus.focus();else $('#content').focus({preventScroll:true});});
 function restoreView(){
   view=currentRoute();
   ({filters,hostPage,groupBy,searchQuery,historyPage}=history.state?.selection||{filters:{},hostPage:1,groupBy:'',searchQuery:'',historyPage:1});
@@ -1157,7 +1179,12 @@ window.addEventListener('pagehide',()=>history.replaceState({...history.state,se
 restoreView();
 load().then(()=>{
   const p=new URLSearchParams(location.search),h=data().hosts.find(h=>h.id===p.get('host'));
-  if(h&&view==='hosts')hostForm(h);
+  if(view==='agents'&&p.has('host')&&!history.state?.selection){filters={host:p.get('host')};render();}
+  const card=data().hosts.find(x=>x.id===history.state?.card);
+  if(view==='hosts'&&(card||h)){
+    if(card)window.scrollTo(0,history.state.scroll||0);
+    hostForm(card||h);
+  }
   if(p.has('threshold')&&securityInfo?.role==='admin')thresholdForm();
 });
 

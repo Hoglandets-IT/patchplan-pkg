@@ -1449,3 +1449,25 @@ test('policy interval and deadline list reflect fresh and resolved evidence',t=>
   f.inventory(token,{...report,updates:[]});
   assert.equal(o.overdue().length,0);
 });
+
+test('host summary omits package lists and distinguishes limited WinGet coverage',t=>{
+  const f=setup(t), token=f.register('one','winget');
+  f.inventory(token,{system:{os:'Windows',ips:['192.0.2.1']},repoState:'ok',updateState:'ok',updates:[],repos:[],
+    installedPackages:{state:'partial',total:1,rows:[{name:'Sample',installed:'1'}]}});
+  const summary=f.api('schedule/host-summary',null,null,{host:'one'});
+  assert.equal(summary.channels.find(c=>c.id==='winget').status,'Limited inventory');
+  assert.equal(summary.channels.find(c=>c.id==='windows-update').status,'Missing');
+  assert.ok(!JSON.stringify(summary).includes('Sample'));
+  assert.throws(()=>f.api('schedule/host-summary',null,null,{host:'absent'}));
+});
+test('schedule host scope filters run membership and result rows by ID',t=>{
+  const f=setup(t);
+  for(const id of ['one','two'])f.register(id,'windows-update');
+  f.plan('reboot',['one','two']);
+  f.advance(minute);
+  const runs=f.api('schedule',null,null,{host:'one'}).runs;
+  assert.equal(runs.length,1);
+  assert.equal(f.api('schedule',null,null,{host:'absent'}).runs.length,0);
+  const detail=f.api('schedule/result',null,null,{id:runs[0].id,host:'one'});
+  assert.deepEqual(detail.rows.map(r=>r.host),['one']);
+});

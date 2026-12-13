@@ -1,9 +1,9 @@
-import {refreshed} from './workspace.js?v=2.0.141';
-import {isDemoMode,jobStatus} from './model.js?v=2.0.141';
+import {refreshed} from './workspace.js?v=2.0.142';
+import {isDemoMode,jobStatus} from './model.js?v=2.0.142';
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 import {timeZone} from '/workspace-timezone.js';
-import {operationsTabs} from './workspace.js?v=2.0.141';
+import {operationsTabs} from './workspace.js?v=2.0.142';
 const params=new URLSearchParams(location.search);
 const settings=location.pathname==='/settings';
 const tab=params.get('tab')||(settings?'general':'health');
@@ -40,7 +40,7 @@ function draw(countOnly=false){
     const failed=r.job==='failed'||['Failed','failed'].includes(r.scan);
     const attention=failed||r.contact!=='Reporting'||(!limitedInventory(r)&&(r.scan!=='Current'||r.coverage!=='ok'))||['action','unknown','missed'].includes(r.job);
     const flags={Healthy:!attention&&!boot.has(r.id)&&!r.overdue&&!r.reported&&r.job!=='running','Needs attention':attention,Failed:failed,'Not reporting':r.contact!=='Reporting',Overdue:r.overdue,Offline:r.contact==='Offline','Restart required':boot.has(r.id),'Limited inventory':limitedInventory(r),Incomplete:r.scan!=='Current'||r.coverage!=='ok'};
-    return ['team','system'].every(k=>!$(k).value||$(k).value===r[k])&&(!scope||flags[scope])&&[r.name,r.team,r.system,r.group,r.channel,inventoryLabel(r),r.contact,r.job,r.installation,jobStatus(r.job)[0],jobStatus(r.installation)[0]].join(' ').toLowerCase().includes(term);
+    return (!$('health-host')?.value||$('health-host').value===r.id)&&['team','system'].every(k=>!$(k).value||$(k).value===r[k])&&(!scope||flags[scope])&&[r.name,r.team,r.system,r.group,r.channel,inventoryLabel(r),r.contact,r.job,r.installation,jobStatus(r.job)[0],jobStatus(r.installation)[0]].join(' ').toLowerCase().includes(term);
   });
   if(scope==='Healthy'){
     const eligible=new Set(rows);
@@ -153,6 +153,22 @@ async function load(body){
     select.value=previous;
     select.onchange=draw;
   }
+  let picker=$('health-host');
+  if(!picker){
+    picker=document.createElement('select');picker.id='health-host';picker.setAttribute('aria-label','Host');
+    $('system').after(picker);
+    picker.onchange=()=>{
+      const u=new URL(location.href);
+      if(picker.value)u.searchParams.set('host',picker.value);else u.searchParams.delete('host');
+      history.replaceState(history.state,'',u);draw();
+    };
+  }
+  const hostId=new URL(location.href).searchParams.get('host')||'';
+  const names=new Map(data.health.map(h=>[h.id,h.name]));
+  picker.replaceChildren(new Option('All hosts',''));
+  if(hostId&&!names.has(hostId))names.set(hostId,'Unavailable host');
+  for(const [id,name] of names)picker.add(new Option(name,id));
+  picker.value=hostId;
   if(history.state?.op)document.querySelectorAll('#health input,#health select').forEach((el,i)=>el.value=history.state.op[i]||'');
   const current=$('scope').value;
   if(tab==='overdue')data.due=(await api(null,'?overdue=1')).rows;

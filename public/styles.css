@@ -409,3 +409,11 @@ dialog footer .host-delete-control { margin-inline-end:auto; }
 @media(min-width:1000px){.metrics+.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(min-width:1700px){.metrics+.metrics{grid-template-columns:repeat(6,minmax(0,1fr))}}
 .summary-pair .panel-head{padding:0 0 10px}
+.card-facts,.card-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 18px}
+.card-facts{background:var(--surface-subtle);padding:14px;border:1px solid var(--line);border-radius:8px}
+.card-facts dt{color:var(--muted);font-size:12px}
+.card-facts dd{margin:2px 0 0;overflow-wrap:anywhere;font-weight:600}
+.card-notice{background:var(--amber-bg);color:var(--amber);padding:10px;border-radius:6px}
+#host-panel-summary h3{margin:16px 0 8px}
+.card-links .button{white-space:normal;text-align:center}
+@media(max-width:540px){.card-links,.card-facts{grid-template-columns:1fr}#host-panel-summary td{white-space:normal;overflow-wrap:anywhere}}

@@ -210,12 +210,12 @@ export function scheduler(db, clock = Date.now, {enterprise = false, agentReleas
   const blocking = host => Boolean(query("SELECT 1 FROM schedule_result WHERE host=? AND state IN ('running','unknown') LIMIT 1").get(host));
   const maintenanceRunning = host => Boolean(query("SELECT 1 FROM schedule_result WHERE host=? AND state='running' AND channel<>'trivy' LIMIT 1").get(host));
 
-  function rebootRequiredHosts() {
+  function rebootRequiredHosts(onlyHost=null) {
     const rows = query(`
       WITH required AS (
         SELECT q.host, MAX(q.finished) AS reported
         FROM schedule_result q JOIN schedule_run r ON r.id=q.run_id
-        WHERE r.action<>'reboot' AND json_type(q.report,'$.reboot')='true'
+        WHERE (? IS NULL OR q.host=?) AND r.action<>'reboot' AND json_type(q.report,'$.reboot')='true'
         GROUP BY q.host
       )
       SELECT required.host FROM required
@@ -224,7 +224,7 @@ export function scheduler(db, clock = Date.now, {enterprise = false, agentReleas
         WHERE q.host=required.host AND r.action='reboot' AND q.state='verified' AND q.finished>required.reported
       ) AND NOT EXISTS (
         SELECT 1 FROM host_boot b WHERE b.host=required.host AND b.boot>required.reported
-      )`).all();
+      )`).all(onlyHost,onlyHost);
     const recorded = new Set(rows.map(row=>row.host));
     return hosts().filter(host=>recorded.has(host.id)).map(host=>host.id);
   }
@@ -775,7 +775,7 @@ export function scheduler(db, clock = Date.now, {enterprise = false, agentReleas
 
   const listRunners = () => query(registeredRunners).all();
 
-  function list() {
+  function list(hostFilter) {
     const data = workspace();
     const excluded = new Set(query('SELECT host FROM host_removal').all().map(row=>row.host));
     const distros = inventory.distributionByHost();
@@ -798,7 +798,8 @@ export function scheduler(db, clock = Date.now, {enterprise = false, agentReleas
       (SELECT count(*) FROM schedule_result WHERE run_id=r.id AND state IN ('installed','verified','noop','scanned')) AS done,
       (SELECT count(*) FROM schedule_result WHERE run_id=r.id AND state IN ('failed','action','unknown','missed')) AS issues
       ,(SELECT count(*) FROM schedule_result WHERE run_id=r.id AND state='cancelled') AS cancelled
-      FROM schedule_run r ORDER BY r.due DESC,r.rowid DESC LIMIT 80`).all();
+      FROM schedule_run r WHERE (? IS NULL OR EXISTS (SELECT 1 FROM schedule_result x WHERE x.run_id=r.id AND x.host=?))
+      ORDER BY r.due DESC,r.rowid DESC LIMIT 80`).all(hostFilter??null,hostFilter??null);
     return { inventory:hostInventory, plans, runners, runs, serverTime:clock(), contactThresholdHours:contactThreshold(data) };
   }
 
@@ -1065,6 +1066,32 @@ export function scheduler(db, clock = Date.now, {enterprise = false, agentReleas
         return {queued:true,channels,requeued};
       });
     }
+    if (path === '/api/schedule/host-summary' && method === 'GET') {
+      const key=parameters.get('host'), host=hosts().find(h=>h.id===key);
+      if(!host) throw new InputError('Host not found.',404);
+      const summary=inventory.hostSummary(key);
+      const runners=query(`SELECT channel,last_seen FROM (${registeredRunners}) WHERE host=?`).all(key);
+      const ids=new Set([host.os==='Windows'?'windows-update':'linux',...runners.map(r=>r.channel)]);
+      const meta=query(`SELECT channel,received,payload->>'$.system' AS system,
+        payload->>'$.installedPackages.state' AS coverage,
+        json_array_length(payload,'$.installedPackages.rows') AS collected,
+        payload->>'$.installedPackages.total' AS expected
+        FROM runner_inventory WHERE host=? ORDER BY received DESC`).all(key);
+      const channels=[...ids].map(id=>{
+        const row=summary.find(r=>r.channel===id), m=meta.find(r=>r.channel===id);
+        const runner=runners.find(r=>r.channel===id);
+        const current=completeInventory(row,now);
+        const limited=current && id==='winget' && m?.coverage==='partial' && m.collected>0 && m.collected===m.expected;
+        return {id,registered:!!runner,lastSeen:runner?.last_seen,received:row?.received,
+          offers:current?row.total:null,status:!runner?'Missing':row?.scan_started_at?'Scanning':row?.scan_requested?'Queued':
+            row?.scan_error_at?'Failed':!current?'Needs verification':limited?'Limited inventory':m?.coverage==='partial'?'Incomplete':'Current'};
+      });
+      const latest=meta.find(m=>ids.has(m.channel)&&m.system);
+      const installation=query(`SELECT q.state,q.finished FROM schedule_result q JOIN schedule_run r ON r.id=q.run_id
+        WHERE q.host=? AND q.started IS NOT NULL AND q.report IS NOT NULL AND r.action IN ('linux','windows-update','winget')
+        ORDER BY q.started DESC,q.finished DESC,r.id DESC LIMIT 1`).get(key);
+      return {channels,received:latest?.received,system:latest?JSON.parse(latest.system):{},installation,rebootRequired:rebootRequiredHosts(key).includes(key)};
+    }
     if (path === '/api/schedule/host-activity' && method === 'GET') {
       const host=parameters.get('host');
       if (!hosts().some(item=>item.id===host)) throw new InputError('Host not found.',404);
@@ -1129,7 +1156,7 @@ export function scheduler(db, clock = Date.now, {enterprise = false, agentReleas
       query('UPDATE schedule_runner SET update_requested=? WHERE host=? AND channel=?').run(now,row.host,row.channel);
       return {queued:true};
     }
-    if (path === '/api/schedule' && method === 'GET') { tick(now); return list(); }
+    if (path === '/api/schedule' && method === 'GET') { tick(now); return list(parameters.get('host')); }
     if (path === '/api/schedule/install-all' && method === 'POST') {
       if (Array.isArray(body.channels)) return transaction(()=>{
         const channels=[...new Set(body.channels)].sort(), fingerprint=JSON.stringify([body.host,channels]);
@@ -1209,8 +1236,9 @@ export function scheduler(db, clock = Date.now, {enterprise = false, agentReleas
       };
       requireValue(Object.hasOwn(states,group),'Select a valid result filter.');
       const search = text(parameters.get('q'),200);
-      const where = `q.run_id=? AND ${states[group]} AND instr(lower(q.hostname),lower(?))>0`;
-      const total = query('SELECT count(*) AS total FROM schedule_result q WHERE '+where).get(key,search).total;
+      const target=parameters.get("host");
+      const where = `q.run_id=? AND (? IS NULL OR q.host=?) AND ${states[group]} AND instr(lower(q.hostname),lower(?))>0`;
+      const total = query('SELECT count(*) AS total FROM schedule_result q WHERE '+where).get(key,target,target,search).total;
       const page = Math.min(requestedPage,Math.max(0,Math.ceil(total/50)-1));
       const run=query('SELECT name FROM schedule_run WHERE id=?').get(key);
       const rows = query(`SELECT q.run_id,q.host,q.hostname,q.channel,q.state,q.started,q.finished,q.report,
@@ -1231,7 +1259,7 @@ export function scheduler(db, clock = Date.now, {enterprise = false, agentReleas
           ORDER BY active.started,active.run_id LIMIT 1
         )
         LEFT JOIN schedule_run blocked ON blocked.id=b.run_id
-        WHERE ${where} ORDER BY q.hostname,q.host LIMIT 50 OFFSET ?`).all(key,search,page*50)
+        WHERE ${where} ORDER BY q.hostname,q.host LIMIT 50 OFFSET ?`).all(key,target,target,search,page*50)
         .map(row=>({...row,report:row.report?JSON.parse(row.report):null,
           verification:row.state==='unknown'?verificationState(row,now):undefined,
           canRescan:row.can_rescan===1}));

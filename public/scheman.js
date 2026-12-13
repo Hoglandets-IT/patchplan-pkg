@@ -1,7 +1,7 @@
-import {refreshed} from './workspace.js?v=2.0.141';
+import {refreshed} from './workspace.js?v=2.0.142';
 import { timeZone } from '/workspace-timezone.js';
 import { canRefreshInBackground, startAutoRefresh } from './auto-refresh.js';
-import { isDemoMode, jobStates as states } from './model.js?v=2.0.141';
+import { isDemoMode, jobStates as states } from './model.js?v=2.0.142';
 const demo = isDemoMode();
 const $ = q => document.querySelector(q);
 const e = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -54,7 +54,7 @@ const scheduleFilters = document.createElement('div');
 scheduleFilters.className='filter-bar schedule-filters';
 scheduleFilters.innerHTML='<input name="q" type="search" aria-label="Search schedules" placeholder="Search schedules…">'+
   [['status','All statuses',Object.entries(planStates).map(([key,[label]])=>[key,label])],
-   ['team','All teams',[]],['system','All systems',[]],['repeat','All recurrences',Object.entries(recurrence)],['action','All actions',Object.entries(actions)]]
+   ['host','All hosts',[]],['team','All teams',[]],['system','All systems',[]],['repeat','All recurrences',Object.entries(recurrence)],['action','All actions',Object.entries(actions)]]
     .map(([name,label,rows])=>'<select name="'+name+'" aria-label="'+label+'">'+options([['',label],...rows],'')+'</select>').join('')+
   '<button class="button" type="button">Clear filters</button><span role="status"></span>';
 $('#schedule-content').before(scheduleFilters);
@@ -64,9 +64,9 @@ function selectedPlans() {
   history.replaceState({...history.state,schedule:values},'');
   const search=values.q.toLowerCase();
   const plans=info.plans.filter(plan=>
-    (!(values.team||values.system)||(plan.targetIds||[]).some(id=>{
+    (!(values.host||values.team||values.system)||(plan.targetIds||[]).some(id=>{
       const h=hostsById.get(id);
-      return h&&(!values.team||h.team===values.team)&&(!values.system||h.system===values.system);
+      return h&&(!values.host||id===values.host)&&(!values.team||h.team===values.team)&&(!values.system||h.system===values.system);
     })) &&
     (!values.status || plan.status===values.status) &&
     (!values.repeat || plan.repeat===values.repeat) &&
@@ -74,10 +74,21 @@ function selectedPlans() {
     (!search || [plan.name,...plan.packages,...(plan.targetNames??[])].some(value=>String(value??'').toLowerCase().includes(search))));
   const ids=new Set(plans.map(plan=>plan.id));
   const filtered=Object.values(values).some(Boolean);
-  return {plans,runs:filtered?info.runs.filter(run=>ids.has(run.plan_id)):info.runs,filtered};
+  return {plans,runs:Object.entries(values).some(([k,v])=>k!=="host"&&v)?info.runs.filter(run=>ids.has(run.plan_id)):info.runs,filtered};
 }
 
+const hostScope=scheduleFilters.querySelector('[name=host]');
+let scopedHost=history.state?.schedule?.host??new URLSearchParams(location.search).get('host')??'';
 function applyScheduleFilters() {
+  if(hostScope.value!==scopedHost){
+    scopedHost=hostScope.value;
+    currentRun=''; resultRequest++;
+    const url=new URL(location.href);
+    if(scopedHost)url.searchParams.set('host',scopedHost);else url.searchParams.delete('host');
+    history.replaceState({...history.state,schedule:null},'',url);
+    $('#schedule-content').textContent='Loading…';
+    refresh().catch(error=>notify(error.message));return;
+  }
   if (!info) return;
   const {runs}=selectedPlans();
   const detail=$('#run-results');
@@ -97,7 +108,7 @@ scheduleFilters.querySelector('button').onclick=()=>{
 let scheduleRefresh = 0;
 async function refresh(background = false) {
   const sequence = ++scheduleRefresh;
-  const data = await api('');
+  const data = await api(scopedHost?'?host='+encodeURIComponent(scopedHost):'');
   if (sequence!==scheduleRefresh || background && !canRefreshInBackground()) return;
   info = data;
   $('#create').hidden=!info.canSchedule;
@@ -109,13 +120,17 @@ async function refresh(background = false) {
     for(const v of unique(info.inventory.map(h=>h[key])))el.add(new Option(v,v));
     el.value=prev;
   }
+  hostScope.length=1;
+  for(const h of info.inventory)hostScope.add(new Option(h.name,h.id));
+  if(scopedHost&&!hostsById.has(scopedHost))hostScope.add(new Option('Unavailable host',scopedHost));
+  hostScope.value=scopedHost;
   registeredChannels = new Map();
   for (const runner of info.runners) {
     if (!registeredChannels.has(runner.host)) registeredChannels.set(runner.host,new Map());
     registeredChannels.get(runner.host).set(runner.channel,runner);
   }
   if(!scheduleFilters.dataset.restored){
-    for(const c of scheduleFilters.querySelectorAll('[name]'))c.value=history.state?.schedule?.[c.name]||'';
+    for(const c of scheduleFilters.querySelectorAll('[name]'))if(c!==hostScope)c.value=history.state?.schedule?.[c.name]||'';
     scheduleFilters.dataset.restored='yes';
   }
   if (currentRun && !selectedPlans().runs.some(run=>run.id===currentRun)) { currentRun=''; resultRequest++; }
@@ -145,7 +160,7 @@ function render() {
   }).join('');
   out.innerHTML = panel('Schedules','Start times use '+timeZone+'. Fixed lists are saved at creation. Dynamic groups resolve at each run.',
     plans?table(['Job','Package / KB','Hosts','Recurrence','Next start','Start window / limit','Status',''],plans):empty(selection.filtered?'No schedules match the filters.':'Create a schedule for patching or restarting hosts.'),false)+
-    panel('Run history','The latest 80 runs with results and installed packages for each host.',
+    panel('Run history',scopedHost?'Runs involving this host. Counts cover each full run. View host results to see the selected host.':'The latest 80 runs with results and installed packages for each host.',
     runs?table(['Job','Start time','Latest start','Successful','Waiting','Running','Issues','Status',''],runs):empty(selection.filtered?'No runs for the selected schedules.':'No runs yet.'))+
     '<div id="run-results"></div>';
 }
@@ -155,6 +170,7 @@ async function results(run, requestedPage, background = false) {
   currentRun=run;
   const sequence=++resultRequest;
   const params=new URLSearchParams({id:run,page:requestedPage,state:resultGroup,q:resultSearch});
+  if(scopedHost)params.set("host",scopedHost);
   const {rows,total,name,page} = await api('/result?'+params);
   if (sequence!==resultRequest || background && !canRefreshInBackground()) return;
   resultPage=page;

@@ -1,6 +1,6 @@
 # Patchplan
 
-Version 2.0.141
+Version 2.0.142
 
 Operations shows Limited inventory when WinGet reports limited application coverage but delivers all counted rows and a current update check. This alone does not require action.
 
@@ -81,12 +81,12 @@ Enterprise enrollment uses a device certificate, a one-time enrollment code and 
 |---|---|
 | Overview | Review OS distribution, update offers and scan evidence. |
 | Host inventory | Add and group hosts, review automatic rollout status and manage inventory. |
-| Agent status | Review contacts, channels and agent credentials. |
+| Agent status | Review contacts, channels, credentials and agent logs. |
 | Patch management | Compare installed and repository versions, inspect update offers and queue patches. |
 | Scheduling | Manage patch and reboot jobs and review per-host results. |
 | Vulnerabilities | Review Linux OS package findings from Trivy. |
 | Reports | Generate compliance, package inventory, WinGet and vulnerability reports. |
-| Rollout Status | Review host checks and evidence across a rollout. |
+| Operations → Rollout status | Review host checks and evidence across a rollout. |
 
 A host is **Verified** when agents report, patch inventory is complete and current, and no pending patch, restart or unresolved run needs attention. Patchplan fills in the reported OS version when available. A required reboot remains visible until a later report confirms a newer boot.
 
@@ -189,17 +189,17 @@ Mount the password file read-only or set `PATCHPLAN_SMTP_PASSWORD` in private de
 
 ### Inventory and rescans
 
-**Patch management → Hosts and installed packages** shows installed versions and repository comparisons. From a host card, **Queue inventory scan** requests fresh package inventory for selected registered channels; **View reported patches** opens offers for one channel. The request runs when each agent next contacts Patchplan and does not install updates or restart the host. Use **Reload reports** to read the latest saved data.
+**Package inventory** lists installed software and KBs. From a host card, **Queue inventory scan** requests fresh package inventory for selected registered channels; **View patches** opens reported offers for this host. The request runs when each agent next contacts Patchplan and does not install updates or restart the host. Use **Reload reports** to read the latest saved data.
 
 Operators and administrators can choose **Queue inventory scan** for a registered channel, including a channel that has not submitted its first inventory yet. Reports older than 12 hours, or superseded by maintenance on that host and channel, require a new scan before their offers can be queued. Offline hosts receive the request when they next poll. A failed scan is reported separately from the last successful inventory, so old package data is never presented as current. A scan that does not confirm its start or return a result within 30 minutes is marked failed. Either condition releases the queued request and allows an operator to retry; agents automatically retry failed scans after one hour. Selecting **Queue inventory scan** again replaces the existing request. Agents running 2.0.96 or later confirm each scan with an attempt ID, so a late result cannot complete a newer request. Earlier agents still use the legacy scan protocol. Agents otherwise rescan every six hours. If APT reports stale indexes, repository comparisons remain unverified until a successful refresh.
 
 ### Troubleshooting
 
-- Open a host card and use **Latest installation**, **Latest reboot** or **Agent logs** to review results. When the agent reports package manager output, it is visible under **Latest installation** and in the matching entry in **Run history**.
+- Open **Agent status → Agent logs** to review events, the latest installation and the latest reboot. When the agent reports package manager output, it is visible under **Latest installation** and in the matching entry in **Run history**.
 - Check **Last contact** in **Agent status**. On Linux with systemd, run `sudo journalctl -u patchplan-agent-go.service -n 40` for Go or `sudo journalctl -u patchplan-agent.service -n 40` for Python. For Windows Update, inspect the **Patchplan Agent - Windows Update** task and `%ProgramFiles%\\PatchplanAgent - Windows Update\\runner.log`.
 - If a Home-mode agent download is denied, check the container log for `Patchplan agent download denied`. Confirm that `proxyPeer`, `clientIp` and the host record match the proxy and agent network path.
 - For an uncertain maintenance result, open **Scheduling → Run history → View host results**. Patchplan requests a fresh inventory automatically. Wait for a complete scan, then verify that the host is idle and has no pending restart before using **Release after verification**. Partial or failed inventory is not enough to release the host.
-- To remove an agent and host, choose **Delete host** on the host card. For a disconnected host stuck in removal, an administrator can use **Force removal**. Patchplan revokes credentials, removes schedule targets and preserves run history. Remaining agent files or tasks may need local cleanup.
+- To remove an agent and host, choose **Properties → Delete host** on the host card. For a disconnected host stuck in removal, an administrator can use **Force removal**. Patchplan revokes credentials, removes schedule targets and preserves run history. Remaining agent files or tasks may need local cleanup.
 
 Live overview, agent status, host status, patch inventory and scheduling refresh in the background every 30 seconds. Refresh pauses in a hidden tab or while editing, using a dialog or reviewing expanded run details.
 
@@ -209,12 +209,12 @@ Copyright (C) 2026 dosenthegit and Patchplan contributors. Patchplan code and do
 
 [Security](deployment/SECURITY.md) · [Docker Hub](https://hub.docker.com/r/d0sn/patchplan) · [GitHub](https://github.com/dosenthegit/patchplan)
 
-## Workspace navigation in 2.0.141
+## Workspace navigation in 2.0.142
 
 - **Overview** opens filtered views for updates, incomplete reports, overdue patches, agent contact and recent failures. Critical counts are reported Linux package findings. The same CVE can occur on several hosts or packages. Missing evidence is not proof of compliance.
-- **Host inventory** opens a live host card with Overview, Properties, Updates, Installed packages, Maintenance and Agent logs. Use Properties for edits. Use Bulk edit for team, system, group, site and environment.
+- **Host inventory** opens a compact host card. **Overview** links to host-filtered patches, installed packages, schedules, agent details, Operations and Linux vulnerabilities. Use **Properties** for edits and **Operations → Rollout status → Manual rollout records** to record separate verification evidence. Use Bulk edit for team, system, group, site and environment.
 - **Package inventory** lists reported software and installed KBs. **Patches** defaults to reported updates. Old host inventory and repository detail links remain available.
-- **Scheduling** applies team and system filters to plans and their run history. Membership is based on current plan targets. Historical results retain original targets.
+- **Scheduling** applies team and system filters to plans and their run history. Membership is based on current plan targets. The host filter checks actual participants for the latest 80 matching runs. Run totals describe the full job. Host results show only the selected host.
 - **Operations** includes rollout verification, attention, restart and compliance views. Patch compliance lists the first 500 overdue offers ordered by deadline, before local filtering.
 - **Change history** combines workspace history with the latest 200 package changes and, for administrators, up to 200 audit records. The security audit has its own searchable tab and JSON export.
 - **Settings** gathers General, Agents, Patch policies, Maintenance windows, Notifications, Access control and Backup. Administrators can set regular scans to 1–12 hours (default 6). Docker-managed settings are read-only.

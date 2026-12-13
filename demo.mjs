@@ -153,6 +153,11 @@ function seed(time) {
   const reporting=reports(db,ops.reportInventory,{});
   return {db,api(path,params){
     received=Date.now();
+    if(path==='/api/demo/host-summary'){
+      const summary=ops.api('/api/schedule/host-summary','GET',{},undefined,params);
+      const report=ops.api('/api/schedule/rollout','GET',{},undefined,params).statuses.find(h=>h.host===params.get('host'));
+      return {...summary,report};
+    }
     if (path.startsWith('/api/demo/schedules')) return ops.api(path.replace('/api/demo/schedules','/api/schedule'),'GET',{},undefined,params);
     if (path==='/api/demo/reports') return {options:reporting.options(),hostCount:workspace.hosts.length};
     if (path==='/api/demo/reports/pdf') return reporting.preview(params);
@@ -160,7 +165,7 @@ function seed(time) {
   }};
 }
 
-const routes=new Set(['/api/demo/package-inventory','/api/demo/vulnerabilities','/api/demo/agents','/api/demo/schedules','/api/demo/schedules/result','/api/demo/schedules/targets','/api/demo/inventory','/api/demo/overview','/api/demo/patches','/api/demo/patches/hosts','/api/demo/reports','/api/demo/reports/pdf']);
+const routes=new Set(['/api/demo/host-summary','/api/demo/host-activity','/api/demo/package-inventory','/api/demo/vulnerabilities','/api/demo/agents','/api/demo/schedules','/api/demo/schedules/result','/api/demo/schedules/targets','/api/demo/inventory','/api/demo/overview','/api/demo/patches','/api/demo/patches/hosts','/api/demo/reports','/api/demo/reports/pdf']);
 let sample, sampledAt=0;
 
 export function demoApi(path, method, params) {
