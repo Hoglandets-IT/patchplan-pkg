@@ -2,9 +2,7 @@
 
 Version 2.0.143
 
-Operations shows Limited inventory when WinGet reports limited application coverage but delivers all counted rows and a current update check. This alone does not require action.
-
-Self-hosted patch management for Linux and Windows. Track inventory and update offers, schedule controlled patching and restarts, and review rollout, compliance and vulnerability reports.
+Self-hosted patch management for Linux and Windows. Centralize software inventory, automate patch deployment, schedule maintenance, monitor agent health and generate compliance reports from a single web interface.
 
 ![Patchplan overview](docs/images/patchplan-overview.png)
 
@@ -229,6 +227,8 @@ Use Search in the header to find hosts, software, KBs and reported Linux CVEs. T
 ### Health and history
 
 Open **Operations** in the live workspace. **Health** separates contact, inventory, job, installation and restart status. Counts use agent-reported totals. A dash means no count was provided. Deadlines measure time since the first observed offer for the same package and version. Defaults are 7 days for security offers and 30 days for other offers. A stale or incomplete report cannot establish compliance.
+
+**Limited inventory** means WinGet may not list every installed application. When the update check is current and Patchplan has received all the rows WinGet counted, this status alone requires no action.
 
 **Change history → Package changes** starts with the first complete snapshot per channel after upgrade. Compare subsequent complete snapshots to see installations, removals and changed versions, including manual changes. A version change can also be a downgrade. Identity comes from the reported package, KB or normalized application and publisher. Renames can appear as removal and installation. The server keeps 2,000 changes per host and displays the newest 200 matches. Saved filters for hosts, agents, patches and package inventory are local to the account, mode and browser.
 
