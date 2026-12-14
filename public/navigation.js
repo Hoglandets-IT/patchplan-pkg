@@ -1,4 +1,4 @@
-import {isDemoMode} from './model.js?v=2.0.143';
+import {isDemoMode} from './model.js?v=2.0.144';
 
 const paths = {
   grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
@@ -67,4 +67,4 @@ if(page){
   }).catch(()=>{});
 }
 
-import './workspace.js?v=2.0.143';
+import './workspace.js?v=2.0.144';

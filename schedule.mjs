@@ -858,7 +858,7 @@ export function scheduler(db, clock = Date.now, {enterprise = false, agentReleas
   }
 
   function goMigrationAvailable(runner) {
-    return runner.channel==='linux' && runner.agent_runtime==='python' &&
+    return runner.channel==='linux' && runner.agent_runtime==='python' && !!runner.last_seen && !!runner.agent_version &&
       hosts().some(host=>host.id===runner.host&&host.os==='Linux') && typeof goRuntimeBundle==='function';
   }
 
@@ -969,7 +969,7 @@ export function scheduler(db, clock = Date.now, {enterprise = false, agentReleas
       if (body.checkAgentUpdate===true) throw new InputError('Invalid agent version.');
       if (path.endsWith('/report')) return report(runner,body,now);
       const reply = poll(runner,now,body);
-      const migrationAllowed=secure && body.agentMigrationBridge===true && body.agentRuntime==='python' &&
+      const migrationAllowed=secure && body.agentVersion===agentRelease && body.agentMigrationBridge===true && body.agentRuntime==='python' &&
         runner.channel==='linux' && hosts().some(host=>host.id===runner.host&&host.os==='Linux') &&
         typeof body.agentVersion==='string' && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(body.agentVersion) &&
         ['amd64','arm64'].includes(body.architecture) && typeof goRuntimeBundle==='function' &&

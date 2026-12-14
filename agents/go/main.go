@@ -34,7 +34,7 @@ import (
 
 // Keep this aligned with the application version until Go runtime releases are
 // published independently by the server.
-var version = "2.0.98"
+var version = "2.0.144"
 
 var (
 	configPath = "/etc/patchplan-agent/runner.json"

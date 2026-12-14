@@ -1,6 +1,6 @@
 # Patchplan
 
-Version 2.0.143
+Version 2.0.144
 
 Self-hosted patch management for Linux and Windows. Centralize software inventory, automate patch deployment, schedule maintenance, monitor agent health and generate compliance reports from a single web interface.
 
@@ -212,7 +212,7 @@ Copyright (C) 2026 dosenthegit and Patchplan contributors. Patchplan code and do
 
 [Security](deployment/SECURITY.md) · [Docker Hub](https://hub.docker.com/r/d0sn/patchplan) · [GitHub](https://github.com/dosenthegit/patchplan)
 
-## Workspace navigation in 2.0.143
+## Workspace navigation in 2.0.144
 
 - **Overview** opens filtered views for updates, incomplete reports, overdue patches, agent contact and recent failures. Critical counts are reported Linux package findings. The same CVE can occur on several hosts or packages. Missing evidence is not proof of compliance.
 - **Host inventory** opens a compact host card. **Overview** links to host-filtered patches, installed packages, schedules, agent details, Operations and Linux vulnerabilities. Use **Properties** for edits and **Operations → Rollout status → Manual rollout records** to record separate verification evidence. Use Bulk edit for team, system, group, site and environment.

@@ -1471,3 +1471,33 @@ test('schedule host scope filters run membership and result rows by ID',t=>{
   const detail=f.api('schedule/result',null,null,{id:runs[0].id,host:'one'});
   assert.deepEqual(detail.rows.map(r=>r.host),['one']);
 });
+
+test('Ubuntu bootstrap, queued legacy upgrade and Go migration use the advertised version',t=>{
+  const release=JSON.parse(readFileSync(new URL('../package.json',import.meta.url))).version;
+  const embedded=bundle=>Buffer.from(bundle.files['patchplan-runner.py'],'base64').toString().match(/^AGENT_VERSION = "([^"]+)"$/m)?.[1];
+  for(const v of [release,'3.1.72']){
+    assert.equal(embedded(agentBundle('linux',v)),v);
+    assert.equal(embedded(agentRuntime('linux',v)),v);
+  }
+  const f=setup(t,{agentRelease:release,goRuntimeBundle:(architecture,version)=>({version,architecture,runtime:'go'})});
+  f.db.prepare('UPDATE rollout_workspace SET payload=? WHERE id=1').run(JSON.stringify({hosts:[{id:'one',name:'one',os:'Linux',site:'QA',group:'QA',env:'Test'}]}));
+  const token=f.register('one','linux');
+  const status=()=>f.api('schedule/agents').runners[0];
+  const poll=(body,secure=true)=>f.schedule.api('/api/runner/poll','POST',body,'Bearer '+token,new URLSearchParams(),'',secure);
+  assert.equal(status().migration_available,false);
+  assert.equal(f.api('schedule/agent-update',{all:true}).queued,0);
+  const old={agentRuntime:'python',agentVersion:'2.0.98',agentMigrationBridge:true,architecture:'amd64',reserveJob:true};
+  poll({...old,inventory:{system:{},updateState:'ok',repoState:'ok',updates:[],repos:[]}});
+  f.api('schedule/agent-update',{host:'one',channel:'linux'});
+  assert.equal(poll(old,false).agentUpdateAvailable,undefined);
+  const offered=poll(old);
+  assert.equal(offered.agentUpdateAvailable,true);
+  assert.equal(offered.goMigration,undefined);
+  const update=poll({agentVersion:old.agentVersion,checkAgentUpdate:true}).update;
+  const next=poll({...old,agentVersion:embedded(update)});
+  assert.equal(next.agentUpdateAvailable,undefined);
+  assert.equal(next.goMigration.version,release);
+  poll({agentVersion:release,agentRuntime:'go',architecture:'amd64',checkAgentUpdate:true});
+  assert.equal(status().update_requested,null);
+  assert.equal(status().migration_available,false);
+});

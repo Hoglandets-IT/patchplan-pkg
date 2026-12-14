@@ -72,10 +72,21 @@ function windowsRunner() {
   }
 }
 
+// The Python bridge must report the same release as its download manifest.
+function linuxFile(file,version) {
+  const raw=read(linux,file);
+  if(file!=='patchplan-runner.py')return raw;
+  const marker=/^AGENT_VERSION = "[0-9]+\.[0-9]+\.[0-9]+"$/gm;
+  const source=raw.toString('utf8');
+  if(!/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version)||source.match(marker)?.length!==1)
+    throw new InputError('Invalid Linux agent release metadata.',500);
+  return Buffer.from(source.replace(marker,()=>`AGENT_VERSION = "${version}"`));
+}
+
 export function agentBundle(channel,version) {
   const platform = channels.get(channel);
   if (!platform) throw new InputError('Unknown agent channel.');
-  return {version,channel,files:Object.fromEntries(platform.files.map(file=>[file,(platform===windows && file==='Runner.ps1' ? Buffer.from(windowsRunner()) : read(platform,file)).toString('base64')]))};
+  return {version,channel,files:Object.fromEntries(platform.files.map(file=>[file,(platform===linux ? linuxFile(file,version) : file==='Runner.ps1' ? Buffer.from(windowsRunner()) : read(platform,file)).toString('base64')]))};
 }
 
 function normalizeAddress(input) {
@@ -122,7 +133,7 @@ export function agentRuntime(channel, version) {
   if (!platform) throw new InputError('Unknown agent channel.');
   if (platform===linux) {
     return {version,channel,files:Object.fromEntries(['patchplan-runner.py','patchplan_inventory.py']
-      .map(file=>[file,read(platform,file).toString('base64')]))};
+      .map(file=>[file,linuxFile(file,version).toString('base64')]))};
   }
   let runner = windowsRunner();
   for (const file of ['Transport.ps1','Inventory.ps1']) {
