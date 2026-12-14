@@ -9,7 +9,7 @@ RUN printf '%s\n' \
     'Use an IANA time zone. Set Europe/Stockholm to preserve schedules from versions that used Stockholm time.' \
     && node scripts/build.mjs
 
-FROM golang:1.27.4-bookworm AS go-agent
+FROM golang:1.27.5-bookworm AS go-agent
 WORKDIR /src
 COPY package.json ./package.json
 COPY agents/go/go.mod ./go.mod
