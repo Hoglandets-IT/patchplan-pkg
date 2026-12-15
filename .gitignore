@@ -53,3 +53,6 @@ Thumbs.db
 agents/go/build/
 agents/go/patchplan-agent
 /integration-config/
+
+# go-winres output (goreleaser before hook)
+agents/windows/go/*.syso

@@ -98,6 +98,9 @@ function Remove-LocalAgent([string]$RequestId) {
         if ($settings.channel -eq 'windows-update') {
             $taskName = 'Patchplan Agent - Windows Update'
             $expected = Join-Path $env:ProgramFiles 'PatchplanAgent - Windows Update'
+            # MSI install, run by the PatchplanAgent service (it idles once runner.json is gone)
+            $serviceInstall = Join-Path $env:ProgramFiles 'PatchplanAgent'
+            if ($directory -eq $serviceInstall) { $expected = $serviceInstall }
         } elseif ($systemWinGet) {
             $taskName = 'Patchplan Agent - WinGet System'
             $expected = Join-Path $env:ProgramFiles 'PatchplanAgent - WinGet System'

@@ -8,22 +8,40 @@ maintainer: github.com/hoglandets-it
 homepage: https://github.com/dosenthgit/patchplan
 license: GPL-3.0
 
+# Runner.ps1 accepts this folder for host removal (Remove-LocalAgent). runner.json (the
+# registration) is not part of the package, so it survives upgrades.
 contents:
-  - src: ${EXE} # patchplan-agent-<version>-<arch>.exe, installed under a fixed name
-    dst: /Program Files/Patchplan/PatchplanAgent.exe
+  - src: ${EXE} # the service
+    dst: /Program Files/PatchplanAgent/PatchplanAgent.exe
     expand: true
+  - src: ${EXE} # the helper Runner.ps1 calls; Runner replaces it on runtime updates
+    dst: /Program Files/PatchplanAgent/patchplan-windows-inventory.exe
+    expand: true
+  - src: ${RUNNER} # Runner.ps1 with the helper's hash pinned (packaging/windows-runner.sh)
+    dst: /Program Files/PatchplanAgent/Runner.ps1
+    expand: true
+  - src: agents/windows/Transport.ps1
+    dst: /Program Files/PatchplanAgent/Transport.ps1
+  - src: agents/windows/Inventory.ps1
+    dst: /Program Files/PatchplanAgent/Inventory.ps1
   - src: LICENSE
-    dst: /Program Files/Patchplan/LICENSE.txt
+    dst: /Program Files/PatchplanAgent/LICENSE.txt
     type: license
 
 msi:
-  install_dir: Patchplan
+  install_dir: PatchplanAgent
   # Pinned so renaming the product or vendor still upgrades old installs.
   upgrade_code: "{5829F60F-50CD-4FC0-82F7-BF865683C29D}"
-  # Start menu entry; a console program opens in the default terminal.
-  # Started in the install folder, pbstui moves to the home folder itself.
-
   shortcuts: []
   upgrade:
     allow_same_version: true # 1.2.3-rc1 -> 1.2.3
-
+  services:
+    # Idles until registration writes runner.json, then runs Runner.ps1 every minute.
+    - name: PatchplanAgent
+      display_name: Patchplan Agent
+      description: Patchplan Windows Update agent
+      executable: /Program Files/PatchplanAgent/PatchplanAgent.exe
+      arguments: --service
+      start_type: auto
+      account: LocalSystem
+      start: true

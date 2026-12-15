@@ -3,8 +3,11 @@ project_name: patchplan
 
 before:
   hooks:
-    - go mod tidy
-    - go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64,arm64 --icon packaging/patchplan.ico --manifest cli --product-name patchplan --file-description "Open-source, self-hosted patch management for Linux and Windows" --original-filename patchplan-agent.exe --product-version {{ .Major }}.{{ .Minor }}.{{ .Patch }}.0 --file-version {{ .Major }}.{{ .Minor }}.{{ .Patch }}.0
+    # each agent is its own module; there is no go.mod at the root
+    - go -C agents/go mod tidy
+    - go -C agents/windows/go mod tidy
+    # .syso must sit in the Windows module to be linked in (icon + the version resource the MSI requires)
+    - go run github.com/tc-hib/go-winres@v0.3.3 simply --out agents/windows/go/rsrc --arch amd64,arm64 --icon packaging/patchplan.ico --manifest cli --product-name patchplan --file-description "Open-source, self-hosted patch management for Linux and Windows" --original-filename patchplan-agent.exe --product-version {{ .Major }}.{{ .Minor }}.{{ .Patch }}.0 --file-version {{ .Major }}.{{ .Minor }}.{{ .Patch }}.0
 
 builds:
   # Linux Go agent (same flags as Dockerfile / agents/go/build.sh)
@@ -40,9 +43,11 @@ builds:
     hooks:
       post:
         - "ossign -t auto {{ .Path }}"
-        - cmd: go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0 package -f packaging/nfpm-msi.yaml -p msi -t dist/pbstui-{{ .Version }}-{{ .Arch }}.msi
-          env: [ "VERSION={{ .Version }}", "EXE={{ .Path }}" ]
-        - "ossign -t auto dist/pbstui-{{ .Version }}-{{ .Arch }}.msi"
+        # after signing: Runner.ps1 pins the SHA-256 of the final exe
+        - "sh packaging/windows-runner.sh {{ .Path }} dist/windows-runner/Runner.ps1"
+        - cmd: go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0 package -f packaging/nfpm-msi.yaml -p msi -t dist/patchplan-agent-{{ .Version }}-{{ .Arch }}.msi
+          env: [ "VERSION={{ .Version }}", "EXE={{ .Path }}", "RUNNER=dist/windows-runner/Runner.ps1" ]
+        - "ossign -t auto dist/patchplan-agent-{{ .Version }}-{{ .Arch }}.msi"
 
 archives:
   - id: patchplan-agent-linux
@@ -58,7 +63,7 @@ archives:
 
 nfpms:
   - id: patchplan-agent-linux
-    ids: [ patchplan-agent-linx ]
+    ids: [ patchplan-agent-linux ]
     package_name: patchplan-agent
     file_name_template: "{{ .ConventionalFileName }}"
     description: "Open-source, self-hosted patch management for Linux and Windows"
@@ -67,7 +72,57 @@ nfpms:
     maintainer: github.com/hoglandets-it
     license: AGPL-3.0-only
     formats: [ deb, apk, rpm ]
-    bindir: /usr/bin
+    # Fixed path: the units point here and the agent's self-update requires it
+    bindir: /usr/local/lib/patchplan-agent-go
+    contents:
+      # systemd (deb / rpm); same unit names the agent manages on migration/removal
+      - src: agents/go/patchplan-agent-go.service
+        dst: /usr/lib/systemd/system/patchplan-agent-go.service
+        packager: deb
+        file_info:
+          mode: 0644
+      - src: agents/go/patchplan-agent-go.timer
+        dst: /usr/lib/systemd/system/patchplan-agent-go.timer
+        packager: deb
+        file_info:
+          mode: 0644
+      - src: agents/go/patchplan-agent-go.service
+        dst: /usr/lib/systemd/system/patchplan-agent-go.service
+        packager: rpm
+        file_info:
+          mode: 0644
+      - src: agents/go/patchplan-agent-go.timer
+        dst: /usr/lib/systemd/system/patchplan-agent-go.timer
+        packager: rpm
+        file_info:
+          mode: 0644
+      # OpenRC (apk)
+      - src: agents/go/patchplan-agent-go.openrc
+        dst: /etc/init.d/patchplan-agent-go
+        packager: apk
+        file_info:
+          mode: 0755
+      - dst: /usr/local/lib/patchplan-agent-go
+        type: dir
+        file_info:
+          mode: 0755
+      # filled in by agent registration
+      - dst: /etc/patchplan-agent
+        type: dir
+        file_info:
+          mode: 0700
+      - dst: /var/lib/patchplan-agent
+        type: dir
+        file_info:
+          mode: 0700
+    scripts:
+      preinstall: packaging/scripts/preinstall.sh
+      postinstall: packaging/scripts/postinstall.sh
+      preremove: packaging/scripts/preremove.sh
+    apk:
+      scripts:
+        preupgrade: packaging/scripts/preinstall.sh
+        postupgrade: packaging/scripts/postinstall.sh
 
 
 

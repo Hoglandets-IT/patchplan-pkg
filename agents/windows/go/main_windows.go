@@ -130,6 +130,13 @@ func main() {
 		fmt.Println("patchplan-windows-go:1")
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "--service" {
+		if err := runService(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--run-job" {
 		if err := runJob(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
