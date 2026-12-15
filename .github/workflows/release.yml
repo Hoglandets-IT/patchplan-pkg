@@ -40,10 +40,6 @@ jobs:
           installOnly: false
           trustedSigning: true
           trustedSigningKey: "evcode"
-          fileType: "ps"
-          inputFiles: |
-              agents/windows/Transport.ps1
-              agents/windows/Inventory.ps1
 
 
       - uses: goreleaser/goreleaser-action@v6

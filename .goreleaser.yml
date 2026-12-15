@@ -43,6 +43,8 @@ builds:
     hooks:
       post:
         - "ossign -t auto {{ .Path }}"
+        - ossign -t ps agents/windows/Transport.ps1
+        - ossign -t ps agents/windows/Inventory.ps1
         # after signing: Runner.ps1 pins the SHA-256 of the final exe
         - "sh packaging/windows-runner.sh {{ .Path }} dist/windows-runner/Runner.ps1"
         - cmd: go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0 package -f packaging/nfpm-msi.yaml -p msi -t dist/patchplan-agent-{{ .Version }}-{{ .Arch }}.msi
