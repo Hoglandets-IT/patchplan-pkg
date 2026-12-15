@@ -151,7 +151,7 @@ uploads:
     method: PUT
     exts: [ deb ]
     mode: archive
-    target: https://debian.pkg.hoglandet.se/upload?dist=all&component=main
+    target: https://deb.pkg.hoglandet.se/upload?dist=all&component=main
     custom_artifact_name: true
     custom_headers:
       Authorization: "Bearer {{ .Env.REPO_TOKEN }}"
