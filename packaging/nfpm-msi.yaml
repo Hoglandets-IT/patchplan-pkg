@@ -3,9 +3,9 @@ arch: amd64
 platform: windows
 version: ${VERSION}
 description: "Open-source, self-hosted patch management for Linux and Windows"
-vendor: github.com/dosenthgit
+vendor: github.com/dosenthegit
 maintainer: github.com/hoglandets-it
-homepage: https://github.com/dosenthgit/patchplan
+homepage: https://github.com/dosenthegit/patchplan
 license: GPL-3.0
 
 # Runner.ps1 accepts this folder for host removal (Remove-LocalAgent). runner.json (the

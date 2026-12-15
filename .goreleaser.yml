@@ -71,8 +71,8 @@ nfpms:
     package_name: patchplan-agent
     file_name_template: "{{ .ConventionalFileName }}"
     description: "Open-source, self-hosted patch management for Linux and Windows"
-    homepage: https://github.com/dosenthgit/patchplan
-    vendor: github.com/dosenthgit
+    homepage: https://github.com/dosenthegit/patchplan
+    vendor: github.com/dosenthegit
     maintainer: github.com/hoglandets-it
     license: AGPL-3.0-only
     formats: [ deb, apk, rpm ]
