@@ -6,9 +6,9 @@
   <title>Package inventory · Patchplan</title>
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/styles.css">
-  <script type="module" src="/navigation.js?v=2.0.144"></script>
-  <script type="module" src="/package-inventory.js?v=2.0.144"></script>
-  <script type="module" src="/vulnerabilities.js?v=2.0.144"></script>
+  <script type="module" src="/navigation.js?v=2.0.152"></script>
+  <script type="module" src="/package-inventory.js?v=2.0.152"></script>
+  <script type="module" src="/vulnerabilities.js?v=2.0.152"></script>
 </head>
 <body data-page="package-inventory">
   <div class="shell">
@@ -17,6 +17,7 @@
       <header id="topbar"></header>
       <main id="content">
         <div class="page-head"><div><h1>Package inventory</h1><p>Browse reported Linux packages and Windows applications by host and installed version.</p></div><div class="actions">
+          <button type="button" class="button" id="sbom-export" hidden>Export SBOM</button>
           <button type="button" class="button" id="refresh">Refresh</button>
         </div></div>
         <section class="panel space-top">

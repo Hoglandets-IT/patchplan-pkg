@@ -82,7 +82,7 @@ def system_data():
         except (ValueError, TypeError):
             pass
     return {
-        "hostname": socket.gethostname(), "os": release.get("PRETTY_NAME", info.system),
+        "distro": release.get("ID", ""), "hostname": socket.gethostname(), "os": release.get("PRETTY_NAME", info.system),
         "version": release.get("VERSION_ID", ""), "kernel": info.release, "arch": info.machine,
         "cpu": model, "cores": os.cpu_count() or 0, "ram": ram, "boot": boot, "ips": ips[:30],
         "diskName": "/", "diskTotal": disk.total, "diskFree": disk.free
@@ -479,6 +479,42 @@ def scan_zypper(manager, fresh):
         "state": state if installed_ok else "error", "total": len(rows), "rows": rows}
 
 
+def enrich_packages(section, manager):
+    """Attach metadata only to the same installed name and version."""
+    if not section or not section.get("rows"):
+        return
+    details = {}
+
+    def add(name, version, arch, owner):
+        owner = owner.split("<", 1)[0].strip()
+        meta = {"arch": arch} if arch else {}
+        if owner and "@" not in owner and owner != "(none)" and len(owner.encode()) <= 160:
+            meta["maintainer" if manager in ("apt-get", "apk") else "vendor"] = owner
+        details[name, version] = meta
+
+    if manager == "apk":
+        for entry in Path("/lib/apk/db/installed").read_text().split("\n\n"):
+            fields = dict(line.split(":", 1) for line in entry.splitlines() if ":" in line)
+            add(fields.get("P"), fields.get("V"), fields.get("A"), fields.get("m", ""))
+    else:
+        cmd = (["dpkg-query", "-W", "-f=${binary:Package}\t${Version}\t${Architecture}\t${Maintainer}\n"]
+               if manager == "apt-get" else
+               ["rpm", "-qa", "--qf", "%{NAME}.%{ARCH}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\t%{VENDOR}\n"])
+        code, output = execute(cmd, 45)
+        if code:
+            return
+        for line in output.splitlines():
+            parts = line.split("\t", 3)
+            if len(parts) != 4:
+                continue
+            name, version, arch, owner = parts
+            if manager != "apt-get" and version.startswith("0:"):
+                version = version[2:]
+            add(name, version, arch, owner)
+    for row in section["rows"]:
+        row.update(details.get((row.get("name"), row.get("installed")), {}))
+
+
 def scan(apt_fresh=False):
     system = system_data()
     repo_packages, installed_packages = None, None
@@ -508,7 +544,12 @@ def scan(apt_fresh=False):
     if installed_packages is not None:
         snapshot["installedPackages"] = installed_packages
     package_section = repo_packages if repo_packages is not None else installed_packages
+    system["manager"] = binary
     if package_section is not None:
+        try:
+            enrich_packages(package_section, binary)
+        except (OSError, UnicodeError):
+            pass
         package_section["rows"].sort(key=lambda row: (row.get("comparison") != "different", row["name"]))
         while len(package_section["rows"]) > 1 and len(json.dumps(snapshot)) > 900000:
             package_section["rows"] = package_section["rows"][:len(package_section["rows"])*3//4]

@@ -80,10 +80,14 @@ export function packageInventory(db, clock=Date.now) {
   }
   const version=db.prepare('SELECT n FROM package_generation');
   let generation;
-  return (params,limit=50,hostIds=null)=>{
+  function selectedHosts(params,hostIds=null){
     const all=hosts.all();
     const allowed=hostIds && new Set(hostIds);
     const selected=all.filter(h=>(!allowed || allowed.has(h.host)) && ['os','distribution','host','site','env','group','team','system'].every(k=>!params.get(k)||params.get(k)===h[k]));
+    return {all,selected};
+  }
+  function list(params,limit=50,hostIds=null){
+    const {all,selected}=selectedHosts(params,hostIds);
     const number=Math.min(100000,Math.max(0,parseInt(params.get('page'),10)||0));
     const scope=params.get('scope')||'';
     const selection=JSON.stringify(selected.map(({host,os,name})=>({host,os,name})));
@@ -92,7 +96,7 @@ export function packageInventory(db, clock=Date.now) {
       if (scope==='linux' && row.os!=='Linux' || ['machine','windows-update'].includes(scope) && row.os!=='Windows') return false;
       const packages=scope!=='machine' && (row.needs_scan || row.package_state!=='ok' || row.scan_error_at!=null ||
         row.update_state!=='ok' || row.truncated || !row.received || row.received<cutoff);
-      const apps=row.os==='Windows' && scope!=='windows-update' && (row.app_state!=='completed' || !row.app_time);
+      const apps=row.os==='Windows' && scope!=='windows-update' && (row.app_state!=='completed' || !row.app_time || row.app_time<cutoff || row.app_time<row.received);
       return packages || apps;
     }).length;
     const args={hosts:selection,scope,
@@ -111,4 +115,6 @@ export function packageInventory(db, clock=Date.now) {
     }
     return {hosts:all,incomplete,rows:rows.slice(0,limit),total:rows[0]?.match_count??0,more:rows.length>limit,page:number};
   };
+  list.hostIds=params=>selectedHosts(params).selected.map(h=>h.host);
+  return list;
 }

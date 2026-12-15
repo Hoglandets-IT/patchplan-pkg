@@ -1,3 +1,5 @@
+import {sbom} from './integrations/sbom.mjs';
+import {bridge,project} from "./integration-export.mjs";
 import {service} from './backup.mjs';
 import { timeZone } from './timezone.mjs';
 import { windowsInventory } from './windows-central.mjs';
@@ -312,11 +314,28 @@ const server = createServer({ headersTimeout:15_000, requestTimeout:45_000, maxH
           SELECT *,count(*) OVER() total FROM findings ORDER BY hostname,cve LIMIT 200`).all(severity,severity,term,term,term);
         return respond(res,{rows,total:rows[0]?.total||0});
       }
+      if(url.pathname==='/api/schedule/sbom'){
+        if(req.method!=='POST')return fail(res,405,'Method not allowed.');
+        if(principal?.role!=='admin')return fail(res,403,'Administrator access required.');
+        const params=url.searchParams;
+        for(const key of params.keys()){
+          if(!['host','team','system','group','site','env','os','distribution'].includes(key) ||
+             !params.get(key)?.trim() || params.getAll(key).length!==1)return fail(res,400,'Invalid host filter.');
+        }
+        const hosts=schedule.sbomHostIds(params);
+        if(!hosts.length)return fail(res,404,'No matching hosts.');
+        auditSubject='Local SBOM / '+hosts.length+' hosts';
+        const rows=project(db,schedule.ops,{hosts,names:true,inventory:true});
+        if(rows.reduce((n,r)=>n+(r.components?.length||0),0)>50000)
+          return fail(res,413,'Select a smaller host group for this export.');
+        return respond(res,sbom(rows));
+      }
       if(url.pathname==='/api/schedule/operations'){
         const admin=principal?.role==='admin',ops=schedule.ops;
         if(req.method==='POST'){
           if(!admin)return fail(res,403,'Administrator access required.');
-          if(payload.backup===true)await tasks.run();
+          if(payload.integrationAction){auditSubject='integrations '+String(payload.integrationAction).slice(0,12);integrations.act(payload.integrationAction)}
+          else if(payload.backup===true)await tasks.run();
           else ops.save(payload);
         }else if(req.method!=='GET')return fail(res,405,'Method not allowed.');
         const params=url.searchParams;
@@ -324,11 +343,12 @@ const server = createServer({ headersTimeout:15_000, requestTimeout:45_000, maxH
         if(params.has('history'))return respond(res,{history:ops.history(params.get('host')||'',(params.get('q')||'').slice(0,160))});
         const s=ops.settings();
         return respond(res,{timeZone,version,mode:access.mode,autoUpdate:process.env.PATCHPLAN_AGENT_AUTO_UPDATE==='true',
-          smtp:admin?reporting.configured:undefined,smtpInfo:admin?reporting.smtpInfo:undefined,health:ops.health(),restart:schedule.rebootRequiredHosts(),
+          integrations:admin?integrations.info():undefined,smtp:admin?reporting.configured:undefined,smtpInfo:admin?reporting.smtpInfo:undefined,health:ops.health(),restart:schedule.rebootRequiredHosts(),
           policy:admin?s:{days:s.days,securityDays:s.securityDays},status:admin?tasks.status():null});
       }
       const result = isReport ? await reporting.api(url.pathname,req.method,payload,url.searchParams) :
         schedule.api(url.pathname,req.method,payload,req.headers.authorization,url.searchParams,fingerprint,origin.startsWith('https://'),principal);
+      if(url.pathname==='/api/schedule/package-inventory' && req.method==='GET')result.canExport=principal?.role==='admin';
       if (url.pathname==='/api/schedule/exceptions' && req.method==='GET') result.canManage=['operator','admin'].includes(principal?.role);
       if (url.pathname==='/api/schedule/vulnerabilities' && req.method==='GET') result.canScan = principal?.role==='operator' || principal?.role==='admin';
       if (url.pathname==='/api/schedule' && req.method==='GET') result.canSchedule = principal?.role==='operator' || principal?.role==='admin';
@@ -349,6 +369,7 @@ const server = createServer({ headersTimeout:15_000, requestTimeout:45_000, maxH
     fail(res, 500, 'An internal error occurred.');
   }
 });
+const integrations=bridge(db,schedule.ops);
 server.listen(3000, '0.0.0.0', () => {
   console.log('Patchplan is listening on port 3000.');
   if (home?.configurationError) console.warn('Home sign-in unavailable. '+home.configurationError);

@@ -1,9 +1,9 @@
-import {refreshed} from './workspace.js?v=2.0.144';
-import {isDemoMode,jobStatus} from './model.js?v=2.0.144';
+import {refreshed} from './workspace.js?v=2.0.152';
+import {isDemoMode,jobStatus} from './model.js?v=2.0.152';
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 import {timeZone} from '/workspace-timezone.js';
-import {operationsTabs} from './workspace.js?v=2.0.144';
+import {operationsTabs} from './workspace.js?v=2.0.152';
 const params=new URLSearchParams(location.search);
 const settings=location.pathname==='/settings';
 const tab=params.get('tab')||(settings?'general':'health');
@@ -248,8 +248,33 @@ function setupSettings(){
   $('health').hidden=true;
   $('subtitle').textContent='Workspace configuration · '+data.timeZone;
   $('general').innerHTML='<h2>General</h2><p>Patchplan '+esc(data.version)+' · '+esc(data.mode)+' mode</p><p>Time zone · '+esc(data.timeZone)+' · PATCHPLAN_TIMEZONE in Docker Compose</p><p>Date format · DD/MM/YYYY · 24-hour clock</p>';
-  const items={general:'General',agents:'Agents',patch:'Patch policies',windows:'Maintenance windows',notifications:'Notifications',access:'Access control',backup:'Backup'};
-  if(data.status)policy();
+  const items={general:'General',agents:'Agents',patch:'Patch policies',windows:'Maintenance windows',notifications:'Notifications',access:'Access control',integrations:'Integrations',backup:'Backup'};
+  $('integrations')?.remove();
+  const panel=document.createElement('section');
+  panel.id='integrations';$('general').after(panel);
+  const x=data.integrations||{},on=x.state==='Enabled';
+  panel.innerHTML='<h2>Integrations</h2><p>'+esc(x.state)+'</p>';
+  if(x.state==='Disabled')panel.innerHTML+='<p>Enable the optional Compose integration service and configure an approved host list first.</p>';
+  else{
+    panel.innerHTML+='<p>Destinations and access are restricted by the deployment policy. Resuming starts a new session and discards prior pending deliveries.</p>';
+    if(on)panel.innerHTML+=x.connected?
+      '<p>'+x.channels+' channels · '+x.queued+' queued · '+x.sent+' delivered · '+x.failed+' failed · '+x.dropped+' dropped</p><p>Last success · '+stamp(x.lastSuccess)+' · Last failure · '+stamp(x.lastFailure)+'</p><p>API reads · '+x.apiReads+' · Denied · '+x.apiDenied+'</p>':
+      '<p>Waiting for worker. Refresh to check connectivity.</p>';
+    for(const [action,label] of on?[['suspend','Suspend all'],['test','Send test event'],['retry','Retry failed']]:[['resume','Enable exports']]){
+      if(!x.push&&['test','retry'].includes(action))continue;
+      const btn=document.createElement('button');btn.className='button';btn.type='button';btn.textContent=label;
+      btn.onclick=()=>{if(action==='suspend'||confirm(label+' for the configured integration?'))load({integrationAction:action}).catch(error)};
+      panel.append(btn,document.createTextNode(" "));
+    }
+  }
+  if(data.status){
+    const details=document.createElement('details');
+    const ids=new Map(data.health.map(h=>[h.id,h.name]));
+    details.innerHTML='<summary>Host IDs for policy.json</summary><pre></pre>';
+    details.querySelector('pre').textContent=Array.from(ids,([id,name])=>name+'   '+id).join('\n');
+    panel.append(details);
+    policy();
+  }
   else {$('notice').textContent='Administrator access is required to change settings.';selected='general';}
   $('tabs').replaceChildren();
   for(const [k,label] of Object.entries(items)){
@@ -259,7 +284,7 @@ function setupSettings(){
   }
   function choose(k){
     selected=k;
-    $('general').hidden=k!=='general';$('policy').hidden=k==='general';
+    $('general').hidden=k!=='general';$('policy').hidden=k==='general'||k==='integrations';panel.hidden=k!=='integrations';
     for(const node of $('policy').querySelectorAll('section[data-section]'))node.hidden=node.dataset.section!==k;
     for(const b of $('tabs').children)b.classList.toggle('primary',b.dataset.section===k);
     history.replaceState(null,'','?tab='+k);

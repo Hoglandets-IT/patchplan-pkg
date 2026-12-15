@@ -18,6 +18,16 @@ function originOnly(value) {
   } catch { return ''; }
 }
 
+function packageMeta(item){
+  const meta={};
+  if(typeof item.arch==='string'&&/^[a-z0-9][a-z0-9_.-]{0,63}$/i.test(item.arch))meta.arch=item.arch;
+  for(const key of ['vendor','maintainer']){
+    const value=typeof item[key]==='string'?item[key].split('<')[0].trim():'';
+    if(value&&value!=='(none)'&&!value.includes('@')&&value.length<=160)meta[key]=value;
+  }
+  return meta;
+}
+
 const comparison = item => ['current','different'].includes(item.comparison) &&
   typeof item.latest === 'string' && item.latest.trim() && typeof item.installed === 'string' && item.installed.trim()
   ? item.comparison : 'unknown';
@@ -25,7 +35,7 @@ const comparison = item => ['current','different'].includes(item.comparison) &&
 function normalizeInstalledPackages(raw) {
   if (!record(raw) || !states.has(raw.state) || !Array.isArray(raw.rows)) return undefined;
   const rows = raw.rows.slice(0,2500).filter(record).map(item=>({
-    ...fields(item,['id','name','installed','latest','latestSource']), comparison:comparison(item),
+    ...packageMeta(item),...fields(item,['id','name','installed','latest','latestSource']), comparison:comparison(item),
   })).filter(item=>item.name && item.installed);
   const total = Math.max(raw.rows.length,maximum(raw.total,100000));
   return {state:raw.state==='ok' && total>rows.length ? 'partial' : raw.state,total,rows};
@@ -36,7 +46,7 @@ function normalizeRepoPackages(raw, repoCount) {
   const references = values => Array.isArray(values) ? [...new Set(values.filter(index =>
     Number.isInteger(index) && index >= 0 && index < repoCount))].slice(0,100) : [];
   const rows = raw.rows.slice(0,2500).filter(record).map(item=>({
-    ...fields(item,['name','installed','candidate','latest','latestSource']), comparison:comparison(item),
+    ...packageMeta(item),...fields(item,['name','installed','candidate','latest','latestSource']), comparison:comparison(item),
     installedRepos:references(item.installedRepos), updateRepos:references(item.updateRepos)
   })).filter(item=>item.name);
   const total = Math.max(raw.rows.length, maximum(raw.total,100000));
@@ -47,7 +57,7 @@ export function normalizeInventory(raw) {
   if (!record(raw) || !record(raw.system) || !Array.isArray(raw.updates) || !Array.isArray(raw.repos) ||
       !states.has(raw.updateState) || !states.has(raw.repoState)) return null;
   const system = {
-    ...fields(raw.system, ['hostname','os','version','kernel','arch','cpu','diskName']),
+    ...fields(raw.system, ['hostname','os','version','kernel','arch','cpu','diskName','distro','manager']),
     cores: maximum(raw.system.cores, 65536), ram: maximum(raw.system.ram, Number.MAX_SAFE_INTEGER),
     diskTotal: maximum(raw.system.diskTotal, Number.MAX_SAFE_INTEGER), diskFree: maximum(raw.system.diskFree, Number.MAX_SAFE_INTEGER),
     boot: maximum(raw.system.boot, Date.now()+60_000),

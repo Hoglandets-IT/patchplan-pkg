@@ -71,5 +71,20 @@ class TrivyEvidence(unittest.TestCase):
             self.assertEqual(runner.os_package_evidence()["state"],"unsupported")
 
 
+class MetadataTests(unittest.TestCase):
+    def test_vendor_and_maintainer(self):
+        for manager,key in [("apt-get","maintainer"),("dnf","vendor"),("zypper","vendor")]:
+            row={"name":"example","installed":"1"}
+            with patch.object(inventory,"execute",return_value=(0,"example\t1\tall\tTeam <private@example.org>")):
+                inventory.enrich_packages({"rows":[row]},manager)
+            self.assertEqual(row[key],"Team")
+            self.assertEqual(row["arch"],"all")
+
+    def test_different_version_is_not_enriched(self):
+        row={"name":"pkg","installed":"1"}
+        with patch.object(inventory,"execute",return_value=(0,"pkg\t2\ti386\tSupplier")):
+            inventory.enrich_packages({"rows":[row]},"apt-get")
+        self.assertNotIn("arch",row)
+
 if __name__ == "__main__":
     unittest.main()

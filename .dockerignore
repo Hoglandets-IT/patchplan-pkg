@@ -51,3 +51,8 @@
 **/*.pfx
 **/*.sqlite*
 **/runner.json
+!integration-export.mjs
+
+!integrations/
+integrations/*
+!integrations/sbom.mjs

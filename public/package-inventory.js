@@ -1,4 +1,4 @@
-import {refreshed} from './workspace.js?v=2.0.144';
+import {refreshed} from './workspace.js?v=2.0.152';
 import {isDemoMode} from './model.js';
 import {timeZone} from '/workspace-timezone.js';
 
@@ -123,6 +123,7 @@ async function load() {
     if(id!==sequence)return;
     if(!response.ok)throw Error(data.message||'Could not load package inventory.');
     options(data.hosts);
+    $("sbom-export").hidden=!data.canExport || isDemoMode();
     refreshed();
     const table=element('table'), head=table.createTHead().insertRow();
     for(const title of ['Package','Scope','Host','Installed','Candidate / latest','Version status','Last inventory',''])head.append(element('th',title));
@@ -149,3 +150,30 @@ async function load() {
 document.addEventListener('inventory-received',load);
 $('refresh').addEventListener('click',load);
 load();
+
+const exportButton=$('sbom-export');
+exportButton.onclick=async()=>{
+  const params=new URLSearchParams(), selected=[];
+  for(const key of ['host','team','system','group','site','env','os','distribution']){
+    const value=query.get(key);
+    if(!value)continue;
+    params.set(key,value);
+    selected.push(labels[key]+' · '+(selects[key].selectedOptions[0]?.textContent||value));
+  }
+  if(!confirm('Download CycloneDX 1.6 JSON with hostnames and complete reported inventories?\n\n'+
+    (selected.join('\n')||'All hosts')+'\n\nPackage search, scope, version, security and page filters do not limit this export.'))return;
+  exportButton.disabled=true;
+  try{
+    const response=await fetch('/api/schedule/sbom?'+params,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const data=await response.json();
+    if(!response.ok||data.bomFormat!=='CycloneDX')throw Error(data.message||'SBOM export failed.');
+    const coverage=data.metadata.properties.map(p=>JSON.parse(p.value));
+    const gaps=coverage.filter(x=>x.status!=='current'||(x.applications&&x.applications!=='current'));
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/vnd.cyclonedx+json'}));
+    link.download='patchplan-'+new Date().toISOString().slice(0,10)+'.cdx.json';
+    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    status.textContent='SBOM · '+coverage.length+' hosts · '+data.components.length+' components · '+gaps.length+' hosts with missing, incomplete or outdated inventory.';
+  }catch(e){status.textContent=e.message}
+  finally{exportButton.disabled=false}
+};

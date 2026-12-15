@@ -1501,3 +1501,38 @@ test('Ubuntu bootstrap, queued legacy upgrade and Go migration use the advertise
   assert.equal(status().update_requested,null);
   assert.equal(status().migration_available,false);
 });
+
+test('regular Windows Update inventories refresh machine applications without WinGet or integrations',t=>{
+  const f=setup(t,{centralTrivy:true}), token=f.register('one','windows-update');
+  const inventory={system:{os:'Windows 11 Pro'},updateState:'ok',repoState:'ok',updates:[],repos:[],
+    installedPackages:{state:'ok',rows:[{name:'Security update',installed:'KB1234567'}],total:1}};
+  const poll=body=>f.api('runner/poll',body,token);
+  assert.equal(poll({inventory,trivyEvidence:true}).trivyDue,true);
+  const {id}=poll({trivy:{action:'claim'}});
+  assert.ok(id);
+  assert.equal(poll({inventory,trivyEvidence:true}).trivyDue,undefined);
+  const evidence={platform:'windows',product:'Professional',build:'26300.10248',apps:[['Test Vendor','Editor','4.1']]};
+  poll({trivy:{action:'evidence',id,evidence}});
+  f.schedule.saveTrivy('one',id,windowsInventory(JSON.parse(f.schedule.nextTrivy('windows').payload)));
+  assert.equal(poll({trivyEvidence:true}).trivyDue,undefined);
+  assert.deepEqual(f.schedule.sbomHostIds(new URLSearchParams({host:'one',group:'QA'})),['one']);
+  const rows=()=>project(f.db,f.schedule.ops,{hosts:['one'],inventory:true},f.time());
+  const bom=sbom(rows(),f.time());
+  assert.equal(bom.components.length,3);
+  assert.equal(bom.components.find(x=>x.type==='operating-system').version,'26300.10248');
+  assert.equal(bom.components.find(x=>x.name==='Editor').publisher,'Test Vendor');
+  assert.equal(rows()[0].applicationStatus,'current');
+  f.advance(13*60*minute);
+  assert.equal(rows()[0].applicationStatus,'stale');
+  assert.equal(poll({inventory,trivyEvidence:true}).trivyDue,true);
+  assert.equal(rows()[0].inventoryStatus,'current');
+  const second=poll({trivy:{action:'claim'}}).id;
+  f.schedule.saveTrivy('one',second,windowsInventory({failed:true}));
+  assert.equal(rows()[0].applicationStatus,'failed');
+  assert.equal(rows()[0].applicationsReceived,f.time()-13*60*minute);
+  assert.equal(sbom(rows()).components.length,3);
+  assert.equal(poll({inventory,trivyEvidence:false}).trivyDue,undefined);
+});
+import {windowsInventory} from '../windows-central.mjs';
+import {project} from '../integration-export.mjs';
+import {sbom} from '../integrations/sbom.mjs';

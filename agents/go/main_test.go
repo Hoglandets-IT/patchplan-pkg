@@ -231,3 +231,17 @@ func TestBootChangeRequiresTwoReadableIdentities(t *testing.T) {
 		t.Fatal("New boot ID was ignored")
 	}
 }
+
+func TestInventoryPackageMetadata(t *testing.T) {
+	for _, test := range []struct{manager,line,name,version,arch,vendor,maintainer string}{
+		{"apt-get","ii \tlibc6:amd64\t2:1.0\tamd64\tDebian Team <test@example.org>","libc6:amd64","2:1.0","amd64","","Debian Team"},
+		{"dnf","curl.x86_64\t0:1.1-1\tx86_64\tFedora Project","curl.x86_64","1.1-1","x86_64","Fedora Project",""},
+		{"zypper","lib.noarch\t1:1-1\tnoarch\t(none)","lib.noarch","1:1-1","noarch","",""},
+		{"apk","P:busybox\nA:aarch64\nV:1.1-r1\nm:test@example.org\n","busybox","1.1-r1","aarch64","",""},
+	}{
+		meta:=map[string]installedPackage{}
+		versions:=parseInstalled(test.manager,test.line,meta)
+		row:=meta[test.name]
+		if versions[test.name]!=test.version || row.Arch!=test.arch || row.Vendor!=test.vendor || row.Maintainer!=test.maintainer {t.Fatalf("%s: %+v %+v",test.manager,versions,row)}
+	}
+}

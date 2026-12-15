@@ -979,6 +979,10 @@ export function scheduler(db, clock = Date.now, {enterprise = false, agentReleas
       const scanCapability = centralTrivy ? body.trivyEvidence : body.trivyAvailable;
       if ((runner.channel==='linux' || centralTrivy && runner.channel==='windows-update') && typeof scanCapability==='boolean' && !reply.removal && !body.claim) {
         trivy.contact(runner.host,scanCapability,now);
+        if (centralTrivy && runner.channel==="windows-update" && scanCapability && reply.inventoryAccepted===true) {
+          // Reuse the existing SYSTEM evidence protocol. Never replace a live claim.
+          query("UPDATE trivy_scan SET queued=coalesce(queued,?) WHERE host=? AND (lease IS NULL OR expires<=?)").run(now,runner.host,now);
+        }
         if (!reply.job && !reply.inventoryDue && !maintenanceRunning(runner.host) && (trivy.ready(runner.host,now) || centralTrivy && scanCapability && nextJob(runner.host,'trivy',now))) {
           reply.trivyDue=true;
           if (centralTrivy) reply.trivyMode='central';
@@ -1301,7 +1305,7 @@ export function scheduler(db, clock = Date.now, {enterprise = false, agentReleas
     }
     throw new InputError('Page not found.',404);
   }
-  return { ops,rebootRequiredHosts,api, tick, downloadHost, runtimeHost, nextTrivy:platform=>trivy.nextInput(clock(),platform),
+  return { ops,sbomHostIds:packages.hostIds,rebootRequiredHosts,api, tick, downloadHost, runtimeHost, nextTrivy:platform=>trivy.nextInput(clock(),platform),
     saveTrivy:(host,id,report)=>transaction(()=>{
       const now=clock();
       const saved=trivy.save(host,{id,report},now);

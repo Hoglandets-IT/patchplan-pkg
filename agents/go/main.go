@@ -34,7 +34,7 @@ import (
 
 // Keep this aligned with the application version until Go runtime releases are
 // published independently by the server.
-var version = "2.0.144"
+var version = "2.0.152"
 
 var (
 	configPath = "/etc/patchplan-agent/runner.json"
@@ -85,6 +85,8 @@ type journal struct {
 }
 
 type systemInfo struct {
+	Distro string `json:"distro,omitempty"`
+	Manager string `json:"manager,omitempty"`
 	Hostname string   `json:"hostname"`
 	OS       string   `json:"os"`
 	Version  string   `json:"version"`
@@ -110,6 +112,9 @@ type update struct {
 }
 
 type installedPackage struct {
+	Arch string `json:"arch,omitempty"`
+	Vendor string `json:"vendor,omitempty"`
+	Maintainer string `json:"maintainer,omitempty"`
 	Name      string `json:"name"`
 	Installed string `json:"installed"`
 	Latest    string `json:"latest,omitempty"`
@@ -927,15 +932,70 @@ func detectManager() string {
 }
 
 func installedVersions(manager string) (map[string]string,error) {
-	var args []string
-	switch manager { case "apt-get": args=[]string{"dpkg-query","-W","-f=${db:Status-Abbrev}\t${binary:Package}\t${Version}\n"}; case "apk": return apkInstalled(); default: args=[]string{"rpm","-qa","--qf","%{NAME}.%{ARCH}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\n"} }
-	out,err:=runCommand(args,45*time.Second); if err!=nil { return nil,err }; result:=map[string]string{}
-	for _,line:=range strings.Split(out,"\n") { fields:=strings.Split(line,"\t"); if len(fields)==3 && manager=="apt-get" && len(fields[0])>1 && fields[0][1]=='i' { result[fields[1]]=fields[2] } else if len(fields)==2 { result[fields[0]]=strings.TrimPrefix(fields[1],"0:") } }; return result,nil
+	return readInstalled(manager,nil)
 }
 
-func apkInstalled() (map[string]string,error) {
-	b,err:=os.ReadFile("/lib/apk/db/installed"); if err!=nil { return nil,err }; rows:=map[string]string{}
-	for _,entry:=range strings.Split(string(b),"\n\n") { var name,ver string; for _,line:=range strings.Split(entry,"\n") { if strings.HasPrefix(line,"P:") { name=strings.TrimPrefix(line,"P:") }; if strings.HasPrefix(line,"V:") { ver=strings.TrimPrefix(line,"V:") } }; if name!=""&&ver!="" { rows[name]=ver } }; return rows,nil
+// Preserve the package keys used by the installer. Only inventory requests
+// metadata, and the details come from the same record as the version.
+func readInstalled(manager string, details map[string]installedPackage) (map[string]string,error) {
+	var args []string
+	switch manager {
+	case "apt-get":
+		args=[]string{"dpkg-query","-W","-f=${db:Status-Abbrev}\t${binary:Package}\t${Version}\t${Architecture}\t${Maintainer}\n"}
+	case "apk":
+		b,err:=os.ReadFile("/lib/apk/db/installed")
+		if err!=nil { return nil,err }
+		return parseInstalled(manager,string(b),details),nil
+	default:
+		args=[]string{"rpm","-qa","--qf","%{NAME}.%{ARCH}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\t%{VENDOR}\n"}
+	}
+	out,err:=runCommand(args,45*time.Second)
+	if err!=nil { return nil,err }
+	return parseInstalled(manager,out,details),nil
+}
+
+func parseInstalled(manager,out string,details map[string]installedPackage) map[string]string {
+	versions:=map[string]string{}
+	add:=func(name,version,arch,owner string) {
+		if name=="" || version=="" { return }
+		versions[name]=version
+		if details==nil { return }
+		owner=strings.TrimSpace(strings.SplitN(owner,"<",2)[0])
+		if owner=="(none)" || strings.Contains(owner,"@") || len(owner)>160 { owner="" }
+		p:=installedPackage{Arch:arch}
+		if manager=="apt-get" || manager=="apk" { p.Maintainer=owner } else { p.Vendor=owner }
+		details[name]=p
+	}
+	if manager=="apk" {
+		for _,entry:=range strings.Split(out,"\n\n") {
+			var name,version,arch,owner string
+			for _,line:=range strings.Split(entry,"\n") {
+				if len(line)<2 || line[1]!=':' { continue }
+				switch line[0] {
+				case 'P': name=line[2:]
+				case 'V': version=line[2:]
+				case 'A': arch=line[2:]
+				case 'm': owner=line[2:]
+				}
+			}
+			add(name,version,arch,owner)
+		}
+		return versions
+	}
+	for _,line:=range strings.Split(out,"\n") {
+		fields:=strings.SplitN(line,"\t",5)
+		if manager=="apt-get" {
+			if len(fields)<3 || len(fields[0])<2 || fields[0][1]!='i' { continue }
+			fields=fields[1:]
+		}
+		if len(fields)<2 { continue }
+		var arch,owner string
+		if len(fields)>=4 { arch,owner=fields[2],fields[3] }
+		version:=fields[1]
+		if manager!="apt-get" { version=strings.TrimPrefix(version,"0:") }
+		add(fields[0],version,arch,owner)
+	}
+	return versions
 }
 
 func rebootRequired(manager string) bool {
@@ -957,7 +1017,9 @@ func collectInventory() (inventory,error) {
 	sys,err:=collectSystem(); if err!=nil { return inventory{},err }
 	manager:=detectManager(); snap:=inventory{System:sys,Updates:[]update{},Repos:[]map[string]string{},UpdateState:"unsupported",RepoState:"unsupported",Notes:[]string{},PackageComparison:false}
 	if manager=="" { snap.Notes=append(snap.Notes,"This Linux distribution or package manager is unsupported."); return snap,nil }
-	installed,installedErr:=installedVersions(manager); if installedErr!=nil { snap.Notes=append(snap.Notes,"Installed package inventory could not be read."); snap.UpdateState="error" }
+	snap.System.Manager=manager
+	details:=map[string]installedPackage{}
+	installed,installedErr:=readInstalled(manager,details); if installedErr!=nil { snap.Notes=append(snap.Notes,"Installed package inventory could not be read."); snap.UpdateState="error" }
 	latest:=map[string]update{}
 	packageLatest:=map[string]string{}
 	switch manager {
@@ -983,7 +1045,7 @@ func collectInventory() (inventory,error) {
 	if installedErr!=nil { snap.UpdateState="error"; snap.PackageComparison=false }
 	for _,u:=range latest { snap.Updates=append(snap.Updates,u) }; sort.Slice(snap.Updates,func(i,j int)bool{return snap.Updates[i].ID<snap.Updates[j].ID}); snap.Total=len(snap.Updates); if snap.Total>500 { snap.Updates=snap.Updates[:500]; snap.Truncated=true; if snap.UpdateState!="error" { snap.UpdateState="partial" } }
 	rows:=make([]installedPackage,0,min(len(installed),2500)); keys:=make([]string,0,len(installed)); for name:=range installed { keys=append(keys,name) }; sort.Strings(keys)
-	for _,name:=range keys { if len(rows)>=2500 { break }; p:=installedPackage{Name:name,Installed:installed[name],Comparison:"unknown"}; candidate:=packageLatest[name]; if candidate=="" { if u,ok:=latest[name]; ok { candidate=u.Candidate } }; if candidate!="" { p.Latest=candidate; if candidate==p.Installed { p.Comparison="current" } else { p.Comparison="different" } }; rows=append(rows,p) }
+	for _,name:=range keys { if len(rows)>=2500 { break }; p:=details[name]; p.Name=name; p.Installed=installed[name]; p.Comparison="unknown"; candidate:=packageLatest[name]; if candidate=="" { if u,ok:=latest[name]; ok { candidate=u.Candidate } }; if candidate!="" { p.Latest=candidate; if candidate==p.Installed { p.Comparison="current" } else { p.Comparison="different" } }; rows=append(rows,p) }
 	state:="ok"; if installedErr!=nil { state="error" } else if len(installed)>len(rows) { state="partial" }
 	snap.InstalledPackages=map[string]any{"state":state,"total":len(installed),"rows":rows}; snap.PackageComparison=installedErr==nil
 	if len(snap.Notes)>12 { snap.Notes=snap.Notes[:12] }
@@ -1179,7 +1241,7 @@ func collectSystem() (systemInfo,error) {
 	cpu:=""; if b,e:=os.ReadFile("/proc/cpuinfo"); e==nil { for _,l:=range strings.Split(string(b),"\n") { k,v,ok:=strings.Cut(l,":"); if ok&&(strings.TrimSpace(k)=="model name"||strings.TrimSpace(k)=="Hardware") { cpu=strings.TrimSpace(v); break } } }
 	var stat syscall.Statfs_t; diskTotal,diskFree:=uint64(0),uint64(0); if syscall.Statfs("/",&stat)==nil { diskTotal=stat.Blocks*uint64(stat.Bsize); diskFree=stat.Bavail*uint64(stat.Bsize) }
 	ips:=[]string{}; if out,e:=runCommand([]string{"ip","-j","address","show","up"},8*time.Second); e==nil { var rows []struct{AddrInfo []struct{Local string `json:"local"`} `json:"addr_info"`}; if json.Unmarshal([]byte(out),&rows)==nil { for _,r:=range rows { for _,a:=range r.AddrInfo { ip:=net.ParseIP(a.Local); if ip!=nil&&!ip.IsLoopback()&&!ip.IsLinkLocalUnicast() { ips=append(ips,a.Local) } } } } }
-	if len(ips)>30 { ips=ips[:30] }; return systemInfo{Hostname:host,OS:fields["PRETTY_NAME"],Version:fields["VERSION_ID"],Kernel:kernel,Arch:arch,CPU:cpu,Cores:cores,RAM:ram,Boot:boot,DiskName:"/",DiskTotal:diskTotal,DiskFree:diskFree,IPs:ips},nil
+	if len(ips)>30 { ips=ips[:30] }; return systemInfo{Distro:fields["ID"],Hostname:host,OS:fields["PRETTY_NAME"],Version:fields["VERSION_ID"],Kernel:kernel,Arch:arch,CPU:cpu,Cores:cores,RAM:ram,Boot:boot,DiskName:"/",DiskTotal:diskTotal,DiskFree:diskFree,IPs:ips},nil
 }
 
 func capCPUCount(logical int, quota, period int64) int {

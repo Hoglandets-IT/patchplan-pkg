@@ -110,8 +110,14 @@ jobs:
           npm_container audit --omit=dev --audit-level=high
           npm_container ci --omit=dev --ignore-scripts --no-audit --no-fund
           docker run --rm --network none -e PATCHPLAN_TIMEZONE=Europe/Stockholm -v "$GITHUB_WORKSPACE:/src:ro" -w /src "$base_image" \
-            node --test scripts/schedule-claim.test.mjs scripts/windows-central.test.mjs scripts/smtp.test.mjs
+            node --test scripts/schedule-claim.test.mjs scripts/windows-central.test.mjs scripts/smtp.test.mjs scripts/integrations.test.mjs
           sha256sum package-lock.json
+
+      - name: Build and check isolated integration service
+        run: |
+          docker build -t patchplan-integrations-check ./integrations
+          docker run --rm --network none --read-only --cap-drop ALL patchplan-integrations-check node --check service.mjs
+          PATCHPLAN_TIMEZONE=Europe/Stockholm docker compose -f compose.yaml -f compose.integrations.yaml config --quiet
 
       - name: Build and verify the image
         run: |
