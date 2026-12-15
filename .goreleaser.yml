@@ -7,7 +7,8 @@ before:
     - go -C agents/go mod tidy
     - go -C agents/windows/go mod tidy
     # .syso must sit in the Windows module to be linked in (icon + the version resource the MSI requires)
-    - go run github.com/tc-hib/go-winres@v0.3.3 simply --out agents/windows/go/rsrc --arch amd64,arm64 --icon packaging/patchplan.ico --manifest cli --product-name patchplan --file-description "Open-source, self-hosted patch management for Linux and Windows" --original-filename patchplan-agent.exe --product-version {{ .Major }}.{{ .Minor }}.{{ .Patch }}.0 --file-version {{ .Major }}.{{ .Minor }}.{{ .Patch }}.0
+    # - go run github.com/tc-hib/go-winres@v0.3.3 simply --out agents/windows/go/rsrc --arch amd64,arm64 --icon packaging/patchplan.ico --manifest cli --product-name patchplan --file-description "Open-source, self-hosted patch management for Linux and Windows" --original-filename patchplan-agent.exe --product-version {{ .Major }}.{{ .Minor }}.{{ .Patch }}.0 --file-version {{ .Major }}.{{ .Minor }}.{{ .Patch }}.0
+    - go run github.com/tc-hib/go-winres@v0.3.3 simply --out agents/windows/go/rsrc --arch amd64 --icon packaging/patchplan.ico --manifest cli --product-name patchplan --file-description "Open-source, self-hosted patch management for Linux and Windows" --original-filename patchplan-agent.exe --product-version {{ .Major }}.{{ .Minor }}.{{ .Patch }}.0 --file-version {{ .Major }}.{{ .Minor }}.{{ .Patch }}.0
 
 builds:
   # Linux Go agent (same flags as Dockerfile / agents/go/build.sh)
@@ -23,7 +24,7 @@ builds:
       - linux
     goarch:
       - amd64
-      - arm64
+      # - arm64
     binary: patchplan-agent
 
   # Windows Go inventory/job helper (separate module, no version variable)
