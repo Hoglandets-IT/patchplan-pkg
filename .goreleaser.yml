@@ -1,0 +1,119 @@
+version: 2
+project_name: patchplan
+
+before:
+  hooks:
+    - go mod tidy
+    - go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64,arm64 --icon packaging/patchplan.ico --manifest cli --product-name patchplan --file-description "Open-source, self-hosted patch management for Linux and Windows" --original-filename patchplan-agent.exe --product-version {{ .Major }}.{{ .Minor }}.{{ .Patch }}.0 --file-version {{ .Major }}.{{ .Minor }}.{{ .Patch }}.0
+
+builds:
+  # Linux Go agent (same flags as Dockerfile / agents/go/build.sh)
+  - id: patchplan-agent-linux
+    dir: agents/go
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    binary: patchplan-agent
+
+  # Windows Go inventory/job helper (separate module, no version variable)
+  - id: patchplan-agent-windows
+    dir: agents/windows/go
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+    goos:
+      - windows
+    goarch:
+      - amd64
+    binary: patchplan-agent-{{ .Version }}
+    hooks:
+      post:
+        - "ossign -t auto {{ .Path }}"
+        - cmd: go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0 package -f packaging/nfpm-msi.yaml -p msi -t dist/pbstui-{{ .Version }}-{{ .Arch }}.msi
+          env: [ "VERSION={{ .Version }}", "EXE={{ .Path }}" ]
+        - "ossign -t auto dist/pbstui-{{ .Version }}-{{ .Arch }}.msi"
+
+archives:
+  - id: patchplan-agent-linux
+    ids:
+      - patchplan-agent-linux
+    name_template: "{{ .ProjectName }}_agent_{{ .Os }}_{{ .Arch }}"
+
+  - id: patchplan-agent-windows
+    ids:
+      - patchplan-agent-windows
+    name_template: "{{ .ProjectName }}_windows_inventory_{{ .Os }}_{{ .Arch }}"
+    formats: [zip]
+
+nfpms:
+  - id: patchplan-agent-linux
+    ids: [ patchplan-agent-linx ]
+    package_name: patchplan-agent
+    file_name_template: "{{ .ConventionalFileName }}"
+    description: "Open-source, self-hosted patch management for Linux and Windows"
+    homepage: https://github.com/dosenthgit/patchplan
+    vendor: github.com/dosenthgit
+    maintainer: github.com/hoglandets-it
+    license: AGPL-3.0-only
+    formats: [ deb, apk, rpm ]
+    bindir: /usr/bin
+
+
+
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+
+release:
+  draft: false
+  prerelease: auto
+  extra_files:
+    - glob: dist/*.msi
+    - glob: dist/windows_windows_*/*.exe
+
+
+uploads:
+  - name: debian
+    method: PUT
+    exts: [ deb ]
+    mode: archive
+    target: https://debian.pkg.hoglandet.se/upload?dist=all&component=main
+    custom_artifact_name: true
+    custom_headers:
+      Authorization: "Bearer {{ .Env.REPO_TOKEN }}"
+
+  - name: alpine
+    method: PUT
+    exts: [apk]
+    mode: archive
+    target: https://alpine.pkg.hoglandet.se/upload?repo=all
+    custom_artifact_name: true
+    custom_headers:
+      Authorization: "Bearer {{ .Env.REPO_TOKEN }}"
+
+  - name: rpm
+    method: PUT
+    exts: [rpm]
+    mode: archive
+    target: https://rpm.pkg.hoglandet.se/upload?repo=all
+    custom_artifact_name: true
+    custom_headers:
+      Authorization: "Bearer {{ .Env.REPO_TOKEN }}"

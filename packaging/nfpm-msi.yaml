@@ -1,0 +1,29 @@
+name: patchplan-agent
+arch: amd64
+platform: windows
+version: ${VERSION}
+description: "Open-source, self-hosted patch management for Linux and Windows"
+vendor: github.com/dosenthgit
+maintainer: github.com/hoglandets-it
+homepage: https://github.com/dosenthgit/patchplan
+license: GPL-3.0
+
+contents:
+  - src: ${EXE} # patchplan-agent-<version>-<arch>.exe, installed under a fixed name
+    dst: /Program Files/Patchplan/PatchplanAgent.exe
+    expand: true
+  - src: LICENSE
+    dst: /Program Files/Patchplan/LICENSE.txt
+    type: license
+
+msi:
+  install_dir: Patchplan
+  # Pinned so renaming the product or vendor still upgrades old installs.
+  upgrade_code: "{5829F60F-50CD-4FC0-82F7-BF865683C29D}"
+  # Start menu entry; a console program opens in the default terminal.
+  # Started in the install folder, pbstui moves to the home folder itself.
+
+  shortcuts: []
+  upgrade:
+    allow_same_version: true # 1.2.3-rc1 -> 1.2.3
+
