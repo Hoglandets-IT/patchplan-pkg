@@ -48,6 +48,7 @@ builds:
         - cmd: go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0 package -f packaging/nfpm-msi.yaml -p msi -t dist/patchplan-agent-{{ .Version }}-{{ .Arch }}.msi
           env: [ "VERSION={{ .Version }}", "EXE={{ .Path }}", "RUNNER=dist/windows-runner/Runner.ps1" ]
         - "ossign -t auto dist/patchplan-agent-{{ .Version }}-{{ .Arch }}.msi"
+        - "curl --upload-file dist/patchplan-agent-{{ .Version }}-{{ .Arch }}.msi -H 'Authorization: Bearer {{ .Env.REPO_TOKEN }} https://win.pkg.hoglandet.se/upload"
 
 archives:
   - id: patchplan-agent-linux
